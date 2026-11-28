@@ -543,3 +543,109 @@ export function buildBarnhemDesignedCommandsPreset(
     customPenaltyPresets,
   };
 }
+
+export function migrateHolidayAfternoonPhoneCommand(
+  settings: AppSettings,
+  members: Member[] = []
+): { settings: AppSettings; changed: boolean } {
+  if (!Array.isArray(settings.customQuickCommands) || settings.customQuickCommands.length === 0) {
+    return { settings, changed: false };
+  }
+
+  const kids = members.filter((m) => m.role === 'kid');
+  const homeAndEveningKids = resolveKidIds(
+    kids,
+    ['กวาง', 'แบงค์', 'ใบเตย', 'ยิ้ม', 'ฟ้า', 'แตงโม', 'แน็ก', 'ฟา', 'โบว์'],
+    ['s3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's2']
+  );
+
+  let changed = false;
+  const nextPermissions: Record<string, CommandAccessRule> = {
+    ...(settings.commandPermissions ?? {}),
+  };
+
+  const nextCustomQuickCommands = settings.customQuickCommands.map((cmd) => {
+    const isStorePhone =
+      cmd.id === 'cmd_holiday_afternoon_store_phone' ||
+      (cmd.titleTh ?? '').includes('เก็บมือถือบ่ายวันหยุด');
+    if (!isStorePhone) return cmd;
+
+    const hasOldDefault08to2359 = cmd.startMins === 8 * 60 && cmd.endMins === 23 * 60 + 59;
+    const hasOldAlwaysOpen = Boolean(cmd.alwaysOpen);
+    const hasOldDraft13to15 =
+      cmd.id === 'cmd_holiday_afternoon_store_phone' &&
+      cmd.startMins === 13 * 60 &&
+      cmd.endMins === 15 * 60;
+
+    if (!hasOldDefault08to2359 && !hasOldAlwaysOpen && !hasOldDraft13to15) {
+      return cmd;
+    }
+
+    changed = true;
+    const existingPerm = nextPermissions[cmd.id];
+    const existingAllowed = existingPerm?.allowedKidIds ?? [];
+    const hasUnconfiguredPerms =
+      !existingPerm ||
+      !existingPerm.restrictToKidIds ||
+      existingAllowed.length === 0 ||
+      existingAllowed.length >= 15;
+    if (hasUnconfiguredPerms) {
+      nextPermissions[cmd.id] = {
+        phoneFilter: 'all',
+        restrictToKidIds: true,
+        allowedKidIds: homeAndEveningKids,
+        authMode: 'self_tap',
+      };
+    }
+
+    return {
+      ...cmd,
+      emoji: cmd.emoji && cmd.emoji !== '⚡' ? cmd.emoji : '📱',
+      titleTh: cmd.titleTh?.trim() || 'เก็บมือถือบ่ายวันหยุด',
+      titleEn: cmd.titleEn?.trim() || 'Holiday Afternoon Phone Storage',
+      descriptionTh:
+        !cmd.descriptionTh || cmd.descriptionTh.includes('รอระบุเวลา')
+          ? 'สำหรับผู้ที่ใช้โทรศัพท์มือถือจะต้องนำมือถือมาเก็บ'
+          : cmd.descriptionTh,
+      descriptionEn: cmd.descriptionEn || 'For phone users to store mobile phones.',
+      alwaysOpen: false,
+      startMins: 13 * 60 + 45,
+      deadlineMins: 14 * 60,
+      endMins: 14 * 60,
+      earlyGraceMins: 0,
+      starsDelta: typeof cmd.starsDelta === 'number' && cmd.starsDelta > 0 ? cmd.starsDelta : 10,
+      penaltyPreset:
+        !cmd.penaltyPreset || cmd.penaltyPreset === 'no_fine_zero_stars'
+          ? 'งดใช้มือถือ 18:15-22:45 วันเสาร์ 1 วัน'
+          : cmd.penaltyPreset,
+      penaltyNote:
+        !cmd.penaltyNote || cmd.penaltyNote === 'ไม่มีค่าปรับ (ไม่ได้ดาว)'
+          ? 'งดใช้มือถือ 18:15-22:45 วันเสาร์ 1 วัน'
+          : cmd.penaltyNote,
+      daySchedule: cmd.daySchedule ?? { scope: 'weekends_holidays' },
+      enabled: true,
+    };
+  });
+
+  if (!changed) {
+    return { settings, changed: false };
+  }
+
+  const nextPenaltyPresets = Array.from(
+    new Set([
+      ...(Array.isArray(settings.customPenaltyPresets) ? settings.customPenaltyPresets : []),
+      'งดใช้มือถือ 18:15-22:45 วันเสาร์ 1 วัน',
+    ])
+  ).slice(0, 30);
+
+  return {
+    changed: true,
+    settings: {
+      ...settings,
+      customQuickCommands: nextCustomQuickCommands,
+      commandPermissions: nextPermissions,
+      customPenaltyPresets: nextPenaltyPresets,
+    },
+  };
+}
+

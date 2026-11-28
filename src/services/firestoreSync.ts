@@ -43,6 +43,7 @@ import {
 } from '../types/barnhem';
 import { pruneWeeklyActivityLogs } from '../utils/activityLogRetention';
 import { sanitizeSaturdayLatePenaltyPoll } from '../utils/expressKiosk';
+import { migrateHolidayAfternoonPhoneCommand } from '../utils/loginCommandsPreset';
 
 export const MASTER_ADMIN_EMAIL = 'chali6939p@gmail.com';
 export const DEFAULT_ORG_ID = 'barnhem_main';
@@ -819,13 +820,14 @@ function parseRecordsSnapshot(
 
 function parseConfigSnapshot(
   snapshot: QuerySnapshot<DocumentData>,
-  orgId: string
+  orgId: string,
+  patchedLegacyConfigDocs?: Set<string>
 ): AppSettings | null {
   const expectedConfigDocId = toScopedId(orgId, 'settings');
   for (const docSnap of snapshot.docs) {
     if (docSnap.id !== expectedConfigDocId) continue;
     const d = docSnap.data() as Record<string, unknown>;
-    return {
+    const rawSettings: AppSettings = {
       syncWebhookUrl:
         typeof d.syncWebhookUrl === 'string'
           ? d.syncWebhookUrl
@@ -916,6 +918,27 @@ function parseConfigSnapshot(
           ? d.kidAwaySecretDateKey.slice(0, 16)
           : null,
     };
+    const { settings: migratedSettings, changed } = migrateHolidayAfternoonPhoneCommand(
+      rawSettings,
+      INITIAL_APP_STATE.members
+    );
+    if (
+      changed &&
+      patchedLegacyConfigDocs &&
+      !patchedLegacyConfigDocs.has(docSnap.id)
+    ) {
+      patchedLegacyConfigDocs.add(docSnap.id);
+      void updateDoc(
+        doc(db, 'config', docSnap.id),
+        stripUndefined({
+          customQuickCommands: (migratedSettings.customQuickCommands ?? []).slice(0, 20),
+          commandPermissions: migratedSettings.commandPermissions ?? {},
+          customPenaltyPresets: (migratedSettings.customPenaltyPresets ?? []).slice(0, 30),
+          updatedAt: serverTimestamp(),
+        })
+      ).catch((err) => console.error('Holiday store phone schedule patch failed:', err));
+    }
+    return migratedSettings;
   }
   return null;
 }
@@ -973,6 +996,7 @@ export function subscribeFoundationCloud(
   const { membersQ, recordsQ, configQ } = buildFoundationQueries(user, orgId);
   const patchedLegacyPinDocs = new Set<string>();
   const patchedLegacyPollDocs = new Set<string>();
+  const patchedLegacyConfigDocs = new Set<string>();
 
   const unsubMembers = onSnapshot(
     membersQ,
@@ -1001,7 +1025,7 @@ export function subscribeFoundationCloud(
   const unsubConfig = onSnapshot(
     configQ,
     (snapshot) => {
-      const settings = parseConfigSnapshot(snapshot, orgId);
+      const settings = parseConfigSnapshot(snapshot, orgId, patchedLegacyConfigDocs);
       if (settings) onSettingsUpdate(settings);
     },
     (err) => {
@@ -1216,8 +1240,9 @@ export function subscribeLinkedKidCloud(
               cfgSnap.forEach((docSnap) => {
                 if (docSnap.id !== expectedConfigDocId) return;
                 const d = docSnap.data() as Record<string, unknown>;
-                onSettingsUpdate({
-                  syncWebhookUrl: '',
+                const { settings: migratedKidSettings } = migrateHolidayAfternoonPhoneCommand(
+                  {
+                    syncWebhookUrl: '',
                   returnHomeDriveUrl:
                     typeof d.returnHomeDriveUrl === 'string' ? d.returnHomeDriveUrl : '',
                   creatorPins: [],
@@ -1295,11 +1320,14 @@ export function subscribeLinkedKidCloud(
                     typeof d.kidAwaySecretCode === 'string'
                       ? d.kidAwaySecretCode.slice(0, 8)
                       : undefined,
-                  kidAwaySecretDateKey:
-                    typeof d.kidAwaySecretDateKey === 'string'
-                      ? d.kidAwaySecretDateKey.slice(0, 16)
-                      : null,
-                });
+                    kidAwaySecretDateKey:
+                      typeof d.kidAwaySecretDateKey === 'string'
+                        ? d.kidAwaySecretDateKey.slice(0, 16)
+                        : null,
+                  },
+                  INITIAL_APP_STATE.members
+                );
+                onSettingsUpdate(migratedKidSettings);
               });
             },
             (err) => handleFirestoreError(err, OperationType.LIST, 'config')

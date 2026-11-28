@@ -7,6 +7,7 @@ import {
 import { AppState, ReturnHomePhoto } from '../types/barnhem';
 import { pruneWeeklyActivityLogs } from './activityLogRetention';
 import { sanitizeSecretPolls } from './expressKiosk';
+import { migrateHolidayAfternoonPhoneCommand } from './loginCommandsPreset';
 import { ensureCurrentWeekAllowance } from './piggyBank';
 import { getDateKey } from './timeRules';
 
@@ -104,6 +105,14 @@ export function loadAppState(): AppState {
     const loadedCreatorPins = parsed.settings?.creatorPins ?? INITIAL_APP_STATE.settings.creatorPins;
     const migratedCreatorPins = loadedCreatorPins.map((p) => (p === '6417' ? '1629' : p));
 
+    const rawMergedSettings = {
+      ...INITIAL_APP_STATE.settings,
+      ...(parsed.settings ?? {}),
+      creatorPins: migratedCreatorPins,
+    };
+    const { settings: migratedSettings, changed: didMigrateStorePhone } =
+      migrateHolidayAfternoonPhoneCommand(rawMergedSettings, mergedMembers);
+
     const nextState: AppState = {
       members: mergedMembers,
       shopItems: mergedShop,
@@ -140,17 +149,15 @@ export function loadAppState(): AppState {
         Array.isArray(parsed.weeklyActivityLogs) ? parsed.weeklyActivityLogs : [],
         new Date()
       ),
-      settings: {
-        ...INITIAL_APP_STATE.settings,
-        ...(parsed.settings ?? {}),
-        creatorPins: migratedCreatorPins,
-      },
+      settings: migratedSettings,
       lastSyncedAt: parsed.lastSyncedAt ?? null,
     };
-    if (applyBatchNov25) {
+    if (applyBatchNov25 || didMigrateStorePhone) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
-        localStorage.setItem(PIN_BATCH_NOV25_KEY, 'done');
+        if (applyBatchNov25) {
+          localStorage.setItem(PIN_BATCH_NOV25_KEY, 'done');
+        }
       } catch {
         // Ignore storage write errors
       }

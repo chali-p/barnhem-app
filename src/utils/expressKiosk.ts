@@ -4080,7 +4080,9 @@ export function evaluateOneTapCustomCommand(
   const isSchoolOlderCustom = cmd.id === 'cmd_school_older';
   const isReturnPhoneCustom = cmd.id === 'cmd_return_phone_internship';
   const isEveningPhoneCustom = cmd.id === 'cmd_holiday_evening_phone_pickup';
-  const isStorePhoneCustom = cmd.id === 'cmd_holiday_afternoon_store_phone';
+  const isStorePhoneCustom =
+    cmd.id === 'cmd_holiday_afternoon_store_phone' ||
+    (cmd.titleTh ?? '').includes('เก็บมือถือบ่ายวันหยุด');
 
   let customFineThb = 0;
   let nextAllowance = kid.allowance;
