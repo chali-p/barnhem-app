@@ -56,7 +56,7 @@ interface CareCommunityPanelProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   requestedTab?: {
-    tab: 'polls' | 'trips' | 'inbox' | 'lost_found' | 'supplies' | 'deeds' | 'sick';
+    tab: 'polls' | 'trips' | 'inbox' | 'lost_found' | 'supplies' | 'receipts' | 'deeds' | 'sick';
     seq: number;
   } | null;
 }
@@ -94,8 +94,9 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
   requestedTab = null,
 }) => {
   const [tab, setTab] = useState<
-    'polls' | 'trips' | 'inbox' | 'lost_found' | 'supplies' | 'deeds' | 'sick'
+    'polls' | 'trips' | 'inbox' | 'lost_found' | 'supplies' | 'receipts' | 'deeds' | 'sick'
   >('polls');
+  const [receiptZoom, setReceiptZoom] = useState<{ src: string; title: string } | null>(null);
 
   useEffect(() => {
     if (requestedTab?.tab) {
@@ -139,7 +140,10 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
   const kids = members.filter((m) => m.role === 'kid');
   const unreadInboxCount = privateMessages.filter((m) => !m.readByStaff).length;
   const unclaimedLostCount = lostFoundItems.filter((i) => i.status !== 'claimed').length;
-  const pendingSupplyCount = supplyRequests.filter((s) => s.status === 'pending').length;
+  const supplyOnlyList = supplyRequests.filter((s) => s.entryType !== 'receipt');
+  const receiptList = supplyRequests.filter((s) => s.entryType === 'receipt');
+  const pendingSupplyCount = supplyOnlyList.filter((s) => s.status === 'pending').length;
+  const pendingReceiptCount = receiptList.filter((s) => s.status === 'pending').length;
   const pendingDeedCount = deedRedemptions.filter((d) => d.status !== 'approved').length;
   const activeSickReports = sickReports.filter((r) => !r.resolved);
 
@@ -254,6 +258,7 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
                 },
                 { id: 'lost_found', labelTh: `🔎 ของหาย (${unclaimedLostCount})`, labelEn: `🔎 Lost & Found (${unclaimedLostCount})` },
                 { id: 'supplies', labelTh: `📦 ขอเบิกของ (${pendingSupplyCount})`, labelEn: `📦 Supplies (${pendingSupplyCount})` },
+                { id: 'receipts', labelTh: `📁 แฟ้มใบเสร็จ (${pendingReceiptCount})`, labelEn: `📁 Receipts (${pendingReceiptCount})` },
                 { id: 'deeds', labelTh: `⚖️ ไถ่ค่าปรับ (${pendingDeedCount})`, labelEn: `⚖️ Fine Deeds (${pendingDeedCount})` },
                 { id: 'sick', labelTh: `🤒 แจ้งเจ็บป่วย (${activeSickReports.length})`, labelEn: `🤒 Illness (${activeSickReports.length})` },
               ].map((item) => (
@@ -747,12 +752,12 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
       {/* TAB 6: SUPPLY & STUDY ESSENTIALS REQUESTS */}
       {tab === 'supplies' && (
         <div className="space-y-3 max-h-96 overflow-y-auto">
-          {supplyRequests.length === 0 ? (
+          {supplyOnlyList.length === 0 ? (
             <p className="text-sm text-[#7B695F]">
               {lang === 'th' ? 'ยังไม่มีคำขอเบิกของใช้จำเป็นหรืออุปกรณ์การเรียนจากน้องๆ' : 'No supply requests yet.'}
             </p>
           ) : (
-            supplyRequests.map((req) => (
+            supplyOnlyList.map((req) => (
               <div key={req.id} className="rounded-2xl border border-[#DCEEF8] bg-white p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <div>
                   <div className="font-bold text-[#3D322C]">
@@ -788,6 +793,139 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
                 </div>
               </div>
             ))
+          )}
+        </div>
+      )}
+
+      {/* TAB 6B: YELLOW RECEIPT FOLDER SUBMISSIONS */}
+      {tab === 'receipts' && (
+        <div className="space-y-3">
+          <div className="rounded-2xl border-2 border-[#E6C75A] bg-gradient-to-br from-[#FFFBEB] via-[#FFF4BD] to-[#FFE98F] p-4 space-y-3 max-h-[430px] overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-extrabold text-[#4A3400]">
+                🗂️ {lang === 'th' ? `แฟ้มเหลืองเก็บใบเสร็จจากน้องๆ (${receiptList.length} ใบ)` : `Yellow Receipt Folder (${receiptList.length})`}
+              </div>
+              <span className="text-xs font-bold text-[#6E4D00]">
+                {lang === 'th' ? 'แตะที่รูปใบเสร็จเพื่อขยายดูขนาดเต็มได้ค่ะ' : 'Tap any photo to zoom'}
+              </span>
+            </div>
+
+            {receiptList.length === 0 ? (
+              <p className="text-sm text-[#7A5400] bg-white/80 rounded-xl p-4 text-center">
+                {lang === 'th' ? 'ยังไม่มีใบเสร็จที่น้องส่งเข้ามาในแฟ้มเหลืองค่ะ' : 'No receipt submissions yet.'}
+              </p>
+            ) : (
+              receiptList.map((rcp) => (
+                <div
+                  key={rcp.id}
+                  className="rounded-2xl border border-[#DFB938] bg-[#FFFDF7] p-3.5 flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    {rcp.receiptPhotoBase64 ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReceiptZoom({
+                            src: rcp.receiptPhotoBase64!,
+                            title: `🧾 ${rcp.itemName} (น้อง${rcp.kidNickname} · ${rcp.receiptDate || '-'})`,
+                          })
+                        }
+                        className="relative h-14 w-14 rounded-xl border border-[#DFB938] overflow-hidden shrink-0 cursor-pointer"
+                      >
+                        <img
+                          src={rcp.receiptPhotoBase64}
+                          alt={rcp.itemName}
+                          className="h-full w-full object-cover"
+                        />
+                        <span className="absolute bottom-0 inset-x-0 bg-black/55 text-white text-[9px] font-bold text-center">
+                          🔍 ดู
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="h-14 w-14 rounded-xl border border-[#EAD06C] bg-[#FFF8DB] flex items-center justify-center text-xl shrink-0">
+                        🧾
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-bold text-[#3D322C] flex flex-wrap items-center gap-1.5">
+                        <span>น้อง{rcp.kidNickname}: {rcp.itemName}</span>
+                        {typeof rcp.receiptAmountThb === 'number' && rcp.receiptAmountThb > 0 && (
+                          <span className="rounded-lg bg-[#FFF3B8] border border-[#E6C75A] px-2 py-0.5 text-xs font-extrabold text-[#5C4100] tabular-nums">
+                            {rcp.receiptAmountThb.toLocaleString()} ฿
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#6E5C52]">
+                        📅 วันที่ใบเสร็จ: <strong>{rcp.receiptDate || '-'}</strong>
+                        {rcp.receiptFileSizeKb ? ` · 🗜️ ${rcp.receiptFileSizeKb} KB` : ''}
+                        {rcp.note && rcp.note !== '-' ? ` · หมายเหตุ: ${rcp.note}` : ''}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#7A5400]">
+                        สถานะ:{' '}
+                        {rcp.status === 'delivered'
+                          ? '💰 เคลียร์บิล / คืนเงินแล้ว ✓'
+                          : rcp.status === 'approved'
+                          ? '👍 ตรวจรับใบเสร็จแล้ว'
+                          : '⏳ รอตรวจใบเสร็จ'}
+                        {rcp.approvedBy ? ` (โดย ${rcp.approvedBy})` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    {rcp.status === 'pending' && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSupplyStatus(rcp.id, 'approved', authorName)}
+                        className="rounded-xl bg-[#FFE373] hover:bg-[#FFD947] border border-[#D9A926] px-3 py-1.5 text-xs font-bold text-[#4A3400] cursor-pointer"
+                      >
+                        👍 {lang === 'th' ? 'ตรวจรับใบเสร็จ' : 'Verify'}
+                      </button>
+                    )}
+                    {rcp.status !== 'delivered' && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSupplyStatus(rcp.id, 'delivered', authorName)}
+                        className="rounded-xl bg-[#D4F0F0] hover:bg-[#BBE5E1] px-3 py-1.5 text-xs font-bold text-[#214F4B] cursor-pointer"
+                      >
+                        💰 {lang === 'th' ? 'เคลียร์บิลแล้ว' : 'Cleared'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {receiptZoom && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+              onClick={() => setReceiptZoom(null)}
+            >
+              <div
+                className="w-full max-w-lg rounded-[24px] border-2 border-[#E6C75A] bg-[#FFFDF9] p-4 space-y-3 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-extrabold text-[#3D322C] truncate">
+                    {receiptZoom.title}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReceiptZoom(null)}
+                    className="h-8 w-8 rounded-full bg-[#FADADD] text-[#3D322C] font-bold cursor-pointer shrink-0"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="rounded-xl bg-[#FAF6F0] p-2 flex justify-center max-h-[70dvh] overflow-auto">
+                  <img
+                    src={receiptZoom.src}
+                    alt={receiptZoom.title}
+                    className="max-h-[66dvh] w-auto rounded-lg object-contain"
+                  />
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}

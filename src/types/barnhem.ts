@@ -426,12 +426,18 @@ export interface LostFoundItem {
 
 export interface SupplyRequest {
   id: string;
+  entryType?: 'supply' | 'receipt';
   kidId: string;
   kidNickname: string;
   itemName: string;
   category: 'hygiene' | 'study' | 'uniform' | 'other';
   urgency: 'normal' | 'urgent';
   note: string;
+  receiptDate?: string;
+  receiptAmountThb?: number;
+  receiptPhotoBase64?: string;
+  receiptFileSizeKb?: number;
+  receiptOriginalSizeKb?: number;
   status: 'pending' | 'approved' | 'delivered';
   approvedBy?: string;
   createdAt: string;

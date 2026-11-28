@@ -360,7 +360,14 @@ function extractRecordsMap(
   addList('snack_bill', state.snackBills.filter((b) => isWithinRecentDays(b.createdAt, 8)));
   addList('kitchen_log', state.kitchenLogs.filter((k) => isWithinRecentDays(k.verifiedAt, 8)));
   addList('lost_found', state.lostFoundItems.filter((i) => i.status !== 'claimed' || isWithinRecentDays(i.createdAt, 14)));
-  addList('supply_request', state.supplyRequests.filter((s) => s.status !== 'delivered' || isWithinRecentDays(s.createdAt, 14)));
+  addList(
+    'supply_request',
+    state.supplyRequests.filter((s) =>
+      s.entryType === 'receipt'
+        ? isWithinRecentDays(s.createdAt, 60)
+        : s.status !== 'delivered' || isWithinRecentDays(s.createdAt, 14)
+    )
+  );
   addList('kindness_card', state.kindnessCards.filter((c) => isWithinRecentDays(c.createdAt, 14)));
   addList('deed_redemption', state.deedRedemptions.filter((d) => d.status !== 'approved' || isWithinRecentDays(d.createdAt, 14)));
   addList('shop_item', state.shopItems);

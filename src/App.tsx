@@ -1477,7 +1477,7 @@ export default function App() {
       commitStateChange(
         (prev) => ({
           ...prev,
-          supplyRequests: [req, ...prev.supplyRequests].slice(0, 80),
+          supplyRequests: [req, ...prev.supplyRequests].slice(0, 120),
         }),
         `Supply Request: ${req.itemName}`
       );
@@ -2654,8 +2654,8 @@ export default function App() {
                   : '🗳️ Secret Polls (PIN 0004)')}
               {mode === 'supply_request' &&
                 (lang === 'th'
-                  ? '📦 ขอเบิกของใช้ (PIN 0005)'
-                  : '📦 Supply Requests (PIN 0005)')}
+                  ? '📦 ขอเบิกของใช้ & แฟ้มใบเสร็จ (PIN 0005)'
+                  : '📦 Supplies & Receipts (PIN 0005)')}
               {mode === 'lost_found' &&
                 (lang === 'th'
                   ? '🔎 แจ้งของหาย / เก็บของได้ (PIN 0006)'

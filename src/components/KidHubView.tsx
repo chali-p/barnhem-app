@@ -6890,30 +6890,68 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
 
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-[#3D322C]">
-                    📋 {lang === 'th' ? `ประวัติคำขอเบิกของฉัน (${mySupplyRequests.length})` : `My Requests (${mySupplyRequests.length})`}
+                    📋 {lang === 'th' ? `ประวัติคำขอเบิก & แฟ้มใบเสร็จของฉัน (${mySupplyRequests.length})` : `My Requests & Receipts (${mySupplyRequests.length})`}
                   </div>
                   {mySupplyRequests.length === 0 ? (
-                    <p className="text-xs text-[#7B695F]">{lang === 'th' ? 'ยังไม่มีรายการขอเบิก' : 'No requests yet.'}</p>
+                    <p className="text-xs text-[#7B695F]">{lang === 'th' ? 'ยังไม่มีรายการขอเบิกหรือส่งใบเสร็จ' : 'No requests yet.'}</p>
                   ) : (
-                    mySupplyRequests.map((r) => (
-                      <div key={r.id} className="rounded-xl border border-[#EBD8C3] bg-white px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <div>
-                          <div className="font-bold text-[#3D322C]">
-                            {r.urgency === 'urgent' ? '🚨 ' : ''}{r.itemName}
+                    mySupplyRequests.map((r) => {
+                      const isReceipt = r.entryType === 'receipt';
+                      return (
+                        <div
+                          key={r.id}
+                          className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${
+                            isReceipt
+                              ? 'border-[#E6C75A] bg-[#FFFBEB]'
+                              : 'border-[#EBD8C3] bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {isReceipt && r.receiptPhotoBase64 && (
+                              <img
+                                src={r.receiptPhotoBase64}
+                                alt={r.itemName}
+                                className="h-10 w-10 rounded-lg object-cover border border-[#DFB938] shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#3D322C] truncate">
+                                {isReceipt ? '🗂️ [ใบเสร็จ] ' : r.urgency === 'urgent' ? '🚨 ' : ''}
+                                {r.itemName}
+                                {typeof r.receiptAmountThb === 'number' && r.receiptAmountThb > 0
+                                  ? ` (${r.receiptAmountThb.toLocaleString()} ฿)`
+                                  : ''}
+                              </div>
+                              <div className="text-[#7B695F]">
+                                {isReceipt && r.receiptDate ? `📅 ${r.receiptDate} · ` : ''}
+                                {r.note}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-[#7B695F]">{r.note}</div>
+                          <span
+                            className={`rounded-lg px-2.5 py-1 font-bold shrink-0 ${
+                              r.status === 'delivered'
+                                ? 'bg-[#D4F0F0] text-[#214F4B]'
+                                : r.status === 'approved'
+                                ? 'bg-[#FFF5BA] text-[#6B5412]'
+                                : 'bg-[#FAF2E8] text-[#6E5C52]'
+                            }`}
+                          >
+                            {isReceipt
+                              ? r.status === 'delivered'
+                                ? '💰 เคลียร์บิลแล้ว'
+                                : r.status === 'approved'
+                                ? '👍 ตรวจรับใบเสร็จแล้ว'
+                                : '⏳ รอตรวจใบเสร็จ'
+                              : r.status === 'delivered'
+                              ? '🎉 ได้รับของแล้ว'
+                              : r.status === 'approved'
+                              ? '✅ พี่เลี้ยงอนุมัติแล้ว'
+                              : '⏳ รอตรวจ'}
+                          </span>
                         </div>
-                        <span className={`rounded-lg px-2.5 py-1 font-bold ${
-                          r.status === 'delivered'
-                            ? 'bg-[#D4F0F0] text-[#214F4B]'
-                            : r.status === 'approved'
-                            ? 'bg-[#FFF5BA] text-[#6B5412]'
-                            : 'bg-[#FAF2E8] text-[#6E5C52]'
-                        }`}>
-                          {r.status === 'delivered' ? '🎉 ได้รับของแล้ว' : r.status === 'approved' ? '✅ พี่เลี้ยงอนุมัติแล้ว' : '⏳ รอตรวจ'}
-                        </span>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
