@@ -56,6 +56,7 @@ import { PinPadModal, QrScannerModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { GoldenPiggySvg, PinkPiggySvg } from './PiggyBankSvg';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
+import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
 import { StaffLeavePanel } from './StaffLeavePanel';
 import { StaffRosterPanel } from './StaffRosterPanel';
 import { TimestampCameraModal } from './TimestampCameraModal';
@@ -650,6 +651,23 @@ export const StaffView: React.FC<StaffViewProps> = ({
             ))}
           </div>
         </section>
+      )}
+
+      {/* Command Buttons & Check-In Schedule Settings (Top of Staff Center) */}
+      {onUpdateSettings && (
+        <div id="staff-login-commands">
+          <LoginCommandsSettingsCard
+            members={state.members}
+            settings={state.settings}
+            lang={lang}
+            onUpdateSettings={onUpdateSettings}
+            onShowAlert={onShowAlert}
+            canImport={
+              loggedInStaff.id === 'staff_kik' ||
+              state.settings.creatorPins.includes(loggedInStaff.pin)
+            }
+          />
+        </div>
       )}
 
       {/* Weekly Attendance, Late/Absent/Leave Log + 1-Tap LINE Send & Sunday Reset */}

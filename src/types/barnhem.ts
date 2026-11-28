@@ -529,6 +529,19 @@ export interface CoverSceneInfo {
 
 export type LoginCommandType = 'routine' | 'penalty';
 
+export type CommandDayScope =
+  | 'all_days'
+  | 'school_days'
+  | 'friday_freeday'
+  | 'weekends_holidays'
+  | 'custom_days';
+
+export interface CommandDaySchedule {
+  scope: CommandDayScope;
+  daysOfWeek?: number[]; // JS Date.getDay(): 0=Sun..6=Sat
+  includePublicHoliday?: boolean;
+}
+
 export type CommandPenaltyPresetId =
   | 'deduct_free_day'
   | 'weekend_late_no_phone_no_711'
@@ -556,6 +569,7 @@ export interface TimedScheduleSlot {
   penaltyPreset?: string;
   penaltyNote?: string;
   commandType?: LoginCommandType;
+  daySchedule?: CommandDaySchedule;
   enabled?: boolean;
   hidden?: boolean;
   // Auto phone-return rule settings (used on night_return_phone)
@@ -625,6 +639,7 @@ export interface CustomQuickCommand {
   starsDelta?: number;
   penaltyPreset?: string;
   penaltyNote?: string;
+  daySchedule?: CommandDaySchedule;
   enabled?: boolean;
   defaultNote?: string;
 }

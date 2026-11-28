@@ -1,6 +1,8 @@
 import {
   AppSettings,
   CommandAuthMode,
+  CommandDaySchedule,
+  CommandDayScope,
   CommandPenaltyPresetId,
   CustomQuickCommand,
   Language,
@@ -916,13 +918,14 @@ export function evaluateOneTapGoToSchool(
   const minsLate = Math.max(1, cappedMins - deadlineMins);
   const pastCeiling = mins > SCHOOL_LATE_CEILING;
   const preset = schoolCfg.penaltyPreset ?? 'per_minute_fine_thb';
+  const maxPerMinFine = /สูงสุด\s*20|max\s*20/i.test(schoolCfg.penaltyNote ?? '') ? 20 : 50;
   const fine =
     isSickToday || isAwayToday
       ? 0
       : preset === 'fixed_fine_thb'
       ? 20
       : preset === 'per_minute_fine_thb'
-      ? Math.min(minsLate * 5, 50)
+      ? Math.min(minsLate * 5, maxPerMinFine)
       : 0;
   const fineReason = `ไปโรงเรียนสาย ${minsLate} นาที${pastCeiling ? ` (เพดานสาย ${minsToHHMM(SCHOOL_LATE_CEILING)} น.)` : ''}`;
   const penaltyPatch =
@@ -1425,6 +1428,7 @@ export interface HomeQuickActionConfig {
   penaltyNote: string;
   commandType: LoginCommandType;
   defaultAuthMode: CommandAuthMode;
+  daySchedule?: CommandDaySchedule;
   enabled: boolean;
   hidden: boolean;
   windowLabelTh: string;
@@ -1759,6 +1763,225 @@ export function compareLoginCommandsByTime(
   return 0;
 }
 
+export function getDefaultCoreCommandDaySchedule(
+  actionId: HomeQuickActionId
+): CommandDaySchedule {
+  switch (actionId) {
+    case 'morning_phone_pickup':
+    case 'morning_breakfast':
+      return { scope: 'school_days' };
+    case 'evening_computer_homework':
+      return {
+        scope: 'custom_days',
+        daysOfWeek: [0, 1, 2, 3, 4],
+        includePublicHoliday: true,
+      };
+    case 'evening_unlock_cartoon':
+    case 'night_homework_permission':
+    case 'night_return_phone':
+    case 'daily_penalty':
+      return {
+        scope: 'custom_days',
+        daysOfWeek: [0, 1, 2, 3, 4, 6],
+        includePublicHoliday: true,
+      };
+    case 'morning_school':
+    case 'afternoon_home':
+    case 'evening_uniform_phone':
+    default:
+      return { scope: 'all_days' };
+  }
+}
+
+export function normalizeCommandDaySchedule(
+  raw?: CommandDaySchedule | null,
+  fallback: CommandDaySchedule = { scope: 'all_days' }
+): CommandDaySchedule {
+  const scope: CommandDayScope =
+    raw?.scope === 'school_days' ||
+    raw?.scope === 'friday_freeday' ||
+    raw?.scope === 'weekends_holidays' ||
+    raw?.scope === 'custom_days' ||
+    raw?.scope === 'all_days'
+      ? raw.scope
+      : fallback.scope;
+  if (scope !== 'custom_days') {
+    return { scope };
+  }
+  const cleanDays = Array.isArray(raw?.daysOfWeek)
+    ? Array.from(
+        new Set(
+          raw.daysOfWeek
+            .map((d) => Number(d))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+      ).sort((a, b) => a - b)
+    : Array.isArray(fallback.daysOfWeek)
+    ? [...fallback.daysOfWeek]
+    : [1, 2, 3, 4, 5];
+  return {
+    scope: 'custom_days',
+    daysOfWeek: cleanDays,
+    includePublicHoliday:
+      raw?.includePublicHoliday !== undefined
+        ? Boolean(raw.includePublicHoliday)
+        : Boolean(fallback.includePublicHoliday),
+  };
+}
+
+export function doesDayScheduleMatchDate(
+  schedule: CommandDaySchedule | undefined,
+  now: Date,
+  isPublicHolidayToday = false
+): boolean {
+  if (!schedule || schedule.scope === 'all_days') return true;
+  const day = now.getDay();
+  const isHol = isPublicHoliday(now, isPublicHolidayToday);
+  const isWeekend = day === 0 || day === 6;
+
+  switch (schedule.scope) {
+    case 'school_days':
+      return day >= 1 && day <= 5 && !isHol;
+    case 'friday_freeday':
+      return day === 5 && !isHol;
+    case 'weekends_holidays':
+      return isWeekend || isHol;
+    case 'custom_days': {
+      const days = Array.isArray(schedule.daysOfWeek) ? schedule.daysOfWeek : [];
+      if (isHol) {
+        if (schedule.includePublicHoliday) return true;
+        return isWeekend && days.includes(day);
+      }
+      return days.includes(day);
+    }
+    default:
+      return true;
+  }
+}
+
+export function doesDayScheduleAppearInZone(
+  schedule: CommandDaySchedule,
+  zone: 'school' | 'friday' | 'holiday'
+): boolean {
+  if (schedule.scope === 'all_days') return true;
+  if (zone === 'school') {
+    if (schedule.scope === 'school_days') return true;
+    if (schedule.scope === 'custom_days') {
+      const days = schedule.daysOfWeek ?? [];
+      return days.some((d) => d >= 1 && d <= 5);
+    }
+    return false;
+  }
+  if (zone === 'friday') {
+    if (schedule.scope === 'school_days' || schedule.scope === 'friday_freeday') return true;
+    if (schedule.scope === 'custom_days') {
+      return (schedule.daysOfWeek ?? []).includes(5);
+    }
+    return false;
+  }
+  // holiday
+  if (schedule.scope === 'weekends_holidays') return true;
+  if (schedule.scope === 'custom_days') {
+    const days = schedule.daysOfWeek ?? [];
+    return Boolean(schedule.includePublicHoliday) || days.includes(0) || days.includes(6);
+  }
+  return false;
+}
+
+export function getPrimaryCommandZone(
+  schedule: CommandDaySchedule
+): 'school' | 'friday' | 'holiday' | 'everyday' {
+  if (schedule.scope === 'school_days') return 'school';
+  if (schedule.scope === 'friday_freeday') return 'friday';
+  if (schedule.scope === 'weekends_holidays') return 'holiday';
+  if (schedule.scope === 'all_days') return 'everyday';
+  const days = schedule.daysOfWeek ?? [];
+  const hasSchoolDays = days.some((d) => d >= 1 && d <= 5);
+  const hasHoliday = Boolean(schedule.includePublicHoliday) || days.includes(0) || days.includes(6);
+  if (hasSchoolDays && hasHoliday) return 'everyday';
+  if (days.length === 1 && days[0] === 5 && !hasHoliday) return 'friday';
+  if (hasHoliday && !hasSchoolDays) return 'holiday';
+  return 'school';
+}
+
+const SHORT_THAI_DAY_MAP: Record<number, string> = {
+  1: 'จ',
+  2: 'อ',
+  3: 'พ',
+  4: 'พฤ',
+  5: 'ศ',
+  6: 'ส',
+  0: 'อา',
+};
+
+const SHORT_EN_DAY_MAP: Record<number, string> = {
+  1: 'Mon',
+  2: 'Tue',
+  3: 'Wed',
+  4: 'Thu',
+  5: 'Fri',
+  6: 'Sat',
+  0: 'Sun',
+};
+
+export function formatCommandDayScheduleBadge(
+  schedule: CommandDaySchedule | undefined,
+  lang: Language
+): { icon: string; label: string; toneClass: string } {
+  const norm = normalizeCommandDaySchedule(schedule);
+  if (norm.scope === 'all_days') {
+    return {
+      icon: '🌐',
+      label: lang === 'th' ? 'ใช้ทุกวัน' : 'Every Day',
+      toneClass: 'bg-[#F3EFFA] border-[#D5C6F0] text-[#4C2F82]',
+    };
+  }
+  if (norm.scope === 'school_days') {
+    return {
+      icon: '🏫',
+      label: lang === 'th' ? 'วันไปโรงเรียน (จ–ศ)' : 'School Days (Mon–Fri)',
+      toneClass: 'bg-[#E8F4FC] border-[#BBDDF2] text-[#1F4E78]',
+    };
+  }
+  if (norm.scope === 'friday_freeday') {
+    return {
+      icon: '🎈',
+      label: lang === 'th' ? 'วันศุกร์ Free Day' : 'Friday Free Day',
+      toneClass: 'bg-[#FFF0F6] border-[#F4C2D7] text-[#8E1B4C]',
+    };
+  }
+  if (norm.scope === 'weekends_holidays') {
+    return {
+      icon: '☀️',
+      label: lang === 'th' ? 'วันหยุด (ส–อา / นักขัตฤกษ์)' : 'Weekends & Holidays',
+      toneClass: 'bg-[#FFF6DF] border-[#EED08B] text-[#7A5411]',
+    };
+  }
+  const ordered = [1, 2, 3, 4, 5, 6, 0].filter((d) => (norm.daysOfWeek ?? []).includes(d));
+  const dayNames = ordered
+    .map((d) => (lang === 'th' ? SHORT_THAI_DAY_MAP[d] : SHORT_EN_DAY_MAP[d]))
+    .join(', ');
+  const holSuffix = norm.includePublicHoliday
+    ? lang === 'th'
+      ? ' + นักขัตฤกษ์'
+      : ' + Holiday'
+    : '';
+  const primary = getPrimaryCommandZone(norm);
+  const toneClass =
+    primary === 'holiday'
+      ? 'bg-[#FFF6DF] border-[#EED08B] text-[#7A5411]'
+      : primary === 'friday'
+      ? 'bg-[#FFF0F6] border-[#F4C2D7] text-[#8E1B4C]'
+      : primary === 'school'
+      ? 'bg-[#E8F4FC] border-[#BBDDF2] text-[#1F4E78]'
+      : 'bg-[#F3EFFA] border-[#D5C6F0] text-[#4C2F82]';
+  return {
+    icon: '📅',
+    label: dayNames ? `${dayNames}${holSuffix}` : lang === 'th' ? 'ยังไม่เลือกวัน' : 'No days',
+    toneClass,
+  };
+}
+
 export function getEffectiveHomeQuickActions(
   settings?: Partial<AppSettings>,
   includeHidden = false,
@@ -1801,16 +2024,30 @@ export function getEffectiveHomeQuickActions(
     'morning_breakfast',
   ]);
 
-  const baseList = isFridayFreeDay
-    ? HOME_QUICK_ACTIONS.filter((a) => !fridayHiddenIds.has(a.id))
-    : isSaturdayMorning
-    ? HOME_QUICK_ACTIONS.filter((a) => !saturdayHiddenIds.has(a.id))
-    : isSundayMorning
-    ? HOME_QUICK_ACTIONS.filter((a) => !sundayHiddenIds.has(a.id))
-    : HOME_QUICK_ACTIONS;
+  const baseList = HOME_QUICK_ACTIONS.filter((a) => {
+    if (includeHidden || !now) return true;
+    const ovSchedule = overrides?.[a.id]?.daySchedule;
+    if (ovSchedule) {
+      return doesDayScheduleMatchDate(ovSchedule, now, isHolidayToday);
+    }
+    if (isFridayFreeDay && fridayHiddenIds.has(a.id)) return false;
+    if (isSaturdayMorning && saturdayHiddenIds.has(a.id)) return false;
+    if (isSundayMorning && sundayHiddenIds.has(a.id)) return false;
+    if (
+      isHolidayToday &&
+      (a.id === 'morning_phone_pickup' || a.id === 'morning_breakfast')
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   const mapped = baseList.map((action) => {
     const ov = overrides?.[action.id];
+    const effectiveDaySchedule = normalizeCommandDaySchedule(
+      ov?.daySchedule,
+      getDefaultCoreCommandDaySchedule(action.id)
+    );
     let startMins =
       ov &&
       typeof ov.startMins === 'number' &&
@@ -1860,10 +2097,11 @@ export function getEffectiveHomeQuickActions(
     let enabled = ov?.enabled !== undefined ? Boolean(ov.enabled) : action.enabled;
     let hidden = ov?.hidden !== undefined ? Boolean(ov.hidden) : action.hidden;
 
-    // Friday Free Day exact schedule & labels:
-    // 1) กลับบ้านและเก็บโทรศัพท์มือถือ 15:00-18:00
-    // 2) มารับโทรศัพท์มือถือ 18:15-22:45 (คืนวันศุกร์ไม่ต้องเก็บมือถือ)
-    if (isFridayFreeDay) {
+    // Legacy Friday/Weekend automatic labels & schedules apply ONLY when the Creator has not
+    // explicitly configured a custom daySchedule or titleTh for that core button.
+    const hasExplicitUserConfig = Boolean(ov && (ov.daySchedule || ov.titleTh));
+
+    if (!hasExplicitUserConfig && isFridayFreeDay) {
       if (action.id === 'afternoon_home') {
         startMins = 15 * 60;
         endMins = 18 * 60;
@@ -1890,7 +2128,7 @@ export function getEffectiveHomeQuickActions(
         descriptionEn =
           'Friday Free Day · Pick up phone 18:15–22:45 · Keep phone tonight (Saturday check-in 08:15–08:35, 1-min grace to 08:36 — tap your own name without PIN, never tap for a friend). Everyone with a phone must set an alarm ahead of time to walk over and check in!';
       }
-    } else if (isWeekendOrHolidayMorning && action.id === 'morning_school') {
+    } else if (!hasExplicitUserConfig && isWeekendOrHolidayMorning && action.id === 'morning_school') {
       emoji = isHolidayToday && !isSaturdayMorning && !isSundayMorning ? '🎉' : '☀️';
       enabled = true;
       hidden = false;
@@ -1928,7 +2166,7 @@ export function getEffectiveHomeQuickActions(
         descriptionTh = `ไม่เกิน 08:15 น. (+10 ⭐ · อนุโลมได้ไม่เกิน 10 นาที / ถึง 08:25 น.) · กดชื่อตัวเองได้เลย ไม่ต้องใส่รหัส · เกิน 08:25 น.: ${weekendPenaltyShortTh}`;
         descriptionEn = `By 08:15 (+10 ⭐ · 10-min grace to 08:25) · Direct self-tap without PIN · Past 08:25: ${weekendPenaltyShortEn}`;
       }
-    } else if (isWeekendDay && action.id === 'afternoon_home') {
+    } else if (!hasExplicitUserConfig && isWeekendDay && action.id === 'afternoon_home') {
       enabled = true;
       hidden = false;
       penaltyPreset = 'no_fine_zero_stars';
@@ -1942,7 +2180,7 @@ export function getEffectiveHomeQuickActions(
         'วันหยุดเสาร์-อาทิตย์ · เช็คอินกลับบ้าน เก็บมือถือ และฝึกนิสัยตรงเวลา (รุ่นโตควรถึงก่อน 14:00 น.)';
       descriptionEn =
         'Weekend schedule · Check in arriving home and store phone (Group 2 recommended by 14:00).';
-    } else if (isSaturdayMorning && action.id === 'evening_uniform_phone') {
+    } else if (!hasExplicitUserConfig && isSaturdayMorning && action.id === 'evening_uniform_phone') {
       emoji = '📱';
       enabled = true;
       hidden = false;
@@ -1955,7 +2193,7 @@ export function getEffectiveHomeQuickActions(
       titleEn = 'Chores & Evening Phone';
       descriptionTh = 'วันเสาร์ · อาบน้ำ ทำงานบ้าน และรับมือถือรอบเย็น (18:00–20:30 น.)';
       descriptionEn = 'Saturday · Shower, chores and collect evening phone (18:00–20:30).';
-    } else if (isWeekendDay) {
+    } else if (!hasExplicitUserConfig && isWeekendDay) {
       enabled = true;
       hidden = false;
     }
@@ -1979,6 +2217,7 @@ export function getEffectiveHomeQuickActions(
       penaltyPreset,
       penaltyNote,
       commandType,
+      daySchedule: effectiveDaySchedule,
       enabled,
       hidden,
       tapLabelTh: `${emoji} ${titleTh}`,
@@ -2774,7 +3013,8 @@ export function evaluateOneTapHomeAction(
     const noteLabel = getPenaltySummaryText(preset, cfg.penaltyNote, lang);
     const tomorrow = getTomorrowDateKey(now);
     let penaltyPatch = { ...kid.penalty };
-    let starsDelta = 0;
+    const configuredDeductStars = Math.max(0, Math.round(Number(cfg.rewardStars ?? 0)));
+    let starsDelta = configuredDeductStars > 0 ? -configuredDeductStars : 0;
     let fineThb = 0;
 
     if (preset === 'deduct_free_day') {
@@ -2798,7 +3038,7 @@ export function evaluateOneTapHomeAction(
         };
       }
     } else if (preset === 'deduct_stars') {
-      starsDelta = -5;
+      starsDelta = -(configuredDeductStars > 0 ? configuredDeductStars : 5);
     } else if (preset === 'fixed_fine_thb') {
       fineThb = 20;
       penaltyPatch = { ...penaltyPatch, lateFineThb: penaltyPatch.lateFineThb + fineThb };
@@ -3569,8 +3809,25 @@ export function getEffectiveCustomQuickCommands(
   return DEFAULT_EXTRA_QUICK_COMMANDS;
 }
 
-export function isCustomCommandOpenAt(cmd: CustomQuickCommand, now: Date): boolean {
+export function isCustomCommandActiveOnDate(
+  cmd: CustomQuickCommand,
+  now: Date,
+  settings?: Partial<AppSettings>
+): boolean {
   if (cmd.enabled === false) return false;
+  return doesDayScheduleMatchDate(
+    cmd.daySchedule,
+    now,
+    Boolean(settings?.isPublicHolidayToday)
+  );
+}
+
+export function isCustomCommandOpenAt(
+  cmd: CustomQuickCommand,
+  now: Date,
+  settings?: Partial<AppSettings>
+): boolean {
+  if (!isCustomCommandActiveOnDate(cmd, now, settings)) return false;
   if (cmd.alwaysOpen) return true;
   if (typeof cmd.startMins !== 'number' || typeof cmd.endMins !== 'number') return true;
   return isActionWithinTimeWindow(
@@ -3583,8 +3840,12 @@ export function isCustomCommandOpenAt(cmd: CustomQuickCommand, now: Date): boole
   );
 }
 
-export function isCustomCommandExpiredAt(cmd: CustomQuickCommand, now: Date): boolean {
-  if (cmd.enabled === false) return true;
+export function isCustomCommandExpiredAt(
+  cmd: CustomQuickCommand,
+  now: Date,
+  settings?: Partial<AppSettings>
+): boolean {
+  if (!isCustomCommandActiveOnDate(cmd, now, settings)) return true;
   if (cmd.alwaysOpen) return false;
   if (typeof cmd.startMins !== 'number' || typeof cmd.endMins !== 'number') return false;
   return isActionPastCloseTime(
@@ -3639,7 +3900,7 @@ export function evaluateOneTapCustomCommand(
   subjectOrNoteOverride?: string,
   settings?: Partial<AppSettings>
 ): KioskResult {
-  if (!isCustomCommandOpenAt(cmd, now)) {
+  if (!isCustomCommandOpenAt(cmd, now, settings)) {
     return {
       success: false,
       emoji: '🔒',
@@ -3675,7 +3936,7 @@ export function evaluateOneTapCustomCommand(
     const todayKey = getDateKey(now);
     const tomorrow = getTomorrowDateKey(now);
     let penaltyPatch = { ...kid.penalty };
-    let penaltyStarsDelta = 0;
+    let penaltyStarsDelta = stars > 0 ? -stars : 0;
     let fineThb = 0;
     if (preset === 'deduct_free_day') {
       penaltyPatch = {
@@ -3698,7 +3959,7 @@ export function evaluateOneTapCustomCommand(
         };
       }
     } else if (preset === 'deduct_stars') {
-      penaltyStarsDelta = -5;
+      penaltyStarsDelta = -(stars > 0 ? stars : 5);
     } else if (preset === 'fixed_fine_thb') {
       fineThb = 20;
       penaltyPatch = { ...penaltyPatch, lateFineThb: penaltyPatch.lateFineThb + fineThb };
@@ -3816,15 +4077,69 @@ export function evaluateOneTapCustomCommand(
     mins > cmd.deadlineMins;
   const effectiveStars = pastDeadline ? 0 : stars;
 
+  const isSchoolOlderCustom = cmd.id === 'cmd_school_older';
+  const isReturnPhoneCustom = cmd.id === 'cmd_return_phone_internship';
+  const isEveningPhoneCustom = cmd.id === 'cmd_holiday_evening_phone_pickup';
+  const isStorePhoneCustom = cmd.id === 'cmd_holiday_afternoon_store_phone';
+
+  let customFineThb = 0;
+  let nextAllowance = kid.allowance;
+  let nextPenalty = kid.penalty;
+  let nextAvatar = kid.avatar;
+  let nextDaily = kid.daily;
+
+  if (isSchoolOlderCustom) {
+    const schoolDeduct = applyDailySchoolDeduction(kid, now, settings, false, false);
+    nextAllowance = schoolDeduct.allowance;
+    nextAvatar = { ...kid.avatar, outfitMode: 'uniform' };
+    nextDaily = {
+      ...kid.daily,
+      morningDressedConfirmed: true,
+      vanOrMorningChecked: true,
+    };
+    if (pastDeadline && !isKidAwayOnDate(kid, getDateKey(now))) {
+      const ceiling = Math.max((cmd.deadlineMins ?? 7 * 60 + 21) + 15, 8 * 60);
+      const minsLate = Math.max(1, Math.min(mins, ceiling) - (cmd.deadlineMins ?? 7 * 60 + 21));
+      const maxFine = /สูงสุด\s*20|max\s*20/i.test(cmd.penaltyNote ?? '') ? 20 : 50;
+      customFineThb = Math.min(minsLate * 5, maxFine);
+      nextPenalty = {
+        ...kid.penalty,
+        lateFineThb: kid.penalty.lateFineThb + customFineThb,
+      };
+    }
+  } else if (isReturnPhoneCustom) {
+    nextDaily = { ...kid.daily, phoneReturnedChecked: true };
+    if (pastDeadline && !isKidAwayOnDate(kid, getDateKey(now))) {
+      nextPenalty = {
+        ...kid.penalty,
+        fridayFreeDayDeductedCount: kid.penalty.fridayFreeDayDeductedCount + 1,
+      };
+    }
+  } else if (isEveningPhoneCustom) {
+    nextDaily = { ...kid.daily, eveningPhoneUnlocked: true };
+  } else if (isStorePhoneCustom) {
+    nextDaily = { ...kid.daily, returnedHomeChecked: true };
+  }
+
   const updated: Member = {
     ...kid,
+    avatar: nextAvatar,
+    allowance: nextAllowance,
+    penalty: nextPenalty,
+    daily: nextDaily,
     stars: Math.max(0, kid.stars + effectiveStars),
     starHistory: [
       {
         id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         timestamp: now.toISOString(),
         reason: `${cmd.emoji} คำสั่ง "${cmd.titleTh}"${noteText ? `: ${noteText}` : ''}${
-          effectiveStars > 0 ? ` (+${effectiveStars} ⭐)` : pastDeadline ? ' (เลยเส้นตาย 0 ⭐)' : ''
+          effectiveStars > 0
+            ? ` (+${effectiveStars} ⭐)`
+            : customFineThb > 0
+            ? ` (สายปรับ ${customFineThb} ฿)`
+            : pastDeadline
+            ? ' (เลยเส้นตาย 0 ⭐)'
+            : ''
         } [cmd:${cmd.id}]`,
         amount: effectiveStars,
       },
@@ -3834,13 +4149,17 @@ export function evaluateOneTapCustomCommand(
 
   const customPenaltySummary =
     pastDeadline && cmd.penaltyPreset && cmd.penaltyPreset !== 'lock_after_deadline'
-      ? getPenaltySummaryText(cmd.penaltyPreset, cmd.penaltyNote, lang)
+      ? customFineThb > 0
+        ? `บันทึกค่าปรับ ${customFineThb} บาท เข้ากระปุกทองคำ`
+        : getPenaltySummaryText(cmd.penaltyPreset, cmd.penaltyNote, lang)
       : '';
 
   return {
     success: true,
     emoji: cmd.emoji || '⚡',
     starsDelta: effectiveStars,
+    fineThb: customFineThb > 0 ? customFineThb : undefined,
+    fineReason: customFineThb > 0 ? `ไปโรงเรียนสาย (${cmd.titleTh})` : undefined,
     penaltyAlert:
       pastDeadline && customPenaltySummary
         ? {
@@ -3863,12 +4182,18 @@ export function evaluateOneTapCustomCommand(
         : undefined,
     bannerTitle:
       lang === 'th'
-        ? `น้อง${kid.nickname}: ${cmd.titleTh} เรียบร้อย!${effectiveStars > 0 ? ` +${effectiveStars} ⭐` : ''}`
+        ? `น้อง${kid.nickname}: ${cmd.titleTh} เรียบร้อย!${
+            effectiveStars > 0
+              ? ` +${effectiveStars} ⭐`
+              : customFineThb > 0
+              ? ` (-${customFineThb} ฿)`
+              : ''
+          }`
         : `${kid.nickname}: ${cmd.titleEn} Recorded!${effectiveStars > 0 ? ` +${effectiveStars} ⭐` : ''}`,
     bannerSubtitle:
       noteText ||
-      (pastDeadline && cmd.penaltyNote
-        ? cmd.penaltyNote
+      (pastDeadline && customPenaltySummary
+        ? customPenaltySummary
         : lang === 'th'
         ? 'บันทึกลงประวัติคีย์ลัดประจำวันเรียบร้อยแล้วค่ะ'
         : 'Recorded via custom quick command.'),

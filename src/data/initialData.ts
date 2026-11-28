@@ -13,6 +13,7 @@ import {
   SupplyRequest,
   TrashDutyDayEntry,
 } from '../types/barnhem';
+import { buildBarnhemDesignedCommandsPreset } from '../utils/loginCommandsPreset';
 import { createInitialAllowanceState } from '../utils/piggyBank';
 
 export const DEFAULT_SYNC_URL =
@@ -1054,6 +1055,7 @@ export const INITIAL_APP_STATE: AppState = {
     useOwnStorageOnly: false,
     enableCoinsAndPiggyBank: false,
     showHomeAnnouncementBox: true,
+    ...buildBarnhemDesignedCommandsPreset(INITIAL_MEMBERS),
   },
   lastSyncedAt: null,
 };

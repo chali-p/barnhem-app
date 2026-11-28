@@ -641,6 +641,19 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         </section>
       )}
 
+      {/* 0A. Unified Login Command Buttons Settings (Moved to Top for Creator) */}
+      <div id="creator-login-commands" className="no-print">
+        <LoginCommandsSettingsCard
+          members={state.members}
+          settings={state.settings}
+          lang={lang}
+          onUpdateSettings={onUpdateSettings}
+          onShowAlert={onShowAlert}
+          canImport={true}
+          canDelete={true}
+        />
+      </div>
+
       {/* 0. CREATOR DAILY SECRET CODE FOR KIDS WHEN STAFF ARE AWAY */}
       {(() => {
         const activeTodayAwayCode = getActiveKidAwaySecretCode(state.settings, todayKey);
@@ -1634,17 +1647,6 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
           onToggleShowOnHome={(nextShow) =>
             onUpdateSettings({ showHomeAnnouncementBox: nextShow })
           }
-          onShowAlert={onShowAlert}
-        />
-      </div>
-
-      {/* 1D. Unified Login Command Buttons Settings (9 Standard + Add Penalty/Command + Kid Eligibility) */}
-      <div id="creator-login-commands">
-        <LoginCommandsSettingsCard
-          members={state.members}
-          settings={state.settings}
-          lang={lang}
-          onUpdateSettings={onUpdateSettings}
           onShowAlert={onShowAlert}
         />
       </div>

@@ -28,6 +28,7 @@ import {
   compareLoginCommandsByTime,
   doesKidHavePhone,
   evaluateKidReturnPhoneSchedule,
+  formatCommandDayScheduleBadge,
   formatCustomCommandWindow,
   formatThaiCurfewClock,
   getAutoReturnPhoneRuleConfig,
@@ -41,6 +42,7 @@ import {
   getEffectiveHomeworkCurfewMins,
   getEffectiveHomeworkPermissionWindow,
   HomeQuickActionId,
+  isCustomCommandActiveOnDate,
   isCustomCommandDoneForKid,
   isCustomCommandExpiredAt,
   isCustomCommandOpenAt,
@@ -230,7 +232,6 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     | { type: 'core'; actionId: HomeQuickActionId }
     | { type: 'custom'; cmdId: string }
     | { type: 'add_custom' }
-    | { type: 'delete_custom'; cmdId: string }
     | { type: 'manage_commands' }
   >(null);
   const [commandManagerMode, setCommandManagerMode] = useState<null | 'add_direct' | 'manager'>(null);
@@ -300,16 +301,19 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     [appState.settings, todayKey]
   );
   const customQuickCommands = useMemo(
-    () => getEffectiveCustomQuickCommands(appState.settings).filter((c) => c.enabled !== false),
-    [appState.settings]
+    () =>
+      getEffectiveCustomQuickCommands(appState.settings).filter((c) =>
+        isCustomCommandActiveOnDate(c, now, appState.settings)
+      ),
+    [appState.settings, now]
   );
   const visibleCustomCommands = useMemo(
-    () => customQuickCommands.filter((c) => !isCustomCommandExpiredAt(c, now)),
-    [customQuickCommands, now]
+    () => customQuickCommands.filter((c) => !isCustomCommandExpiredAt(c, now, appState.settings)),
+    [customQuickCommands, now, appState.settings]
   );
   const openCustomCommands = useMemo(
-    () => customQuickCommands.filter((c) => isCustomCommandOpenAt(c, now)),
-    [customQuickCommands, now]
+    () => customQuickCommands.filter((c) => isCustomCommandOpenAt(c, now, appState.settings)),
+    [customQuickCommands, now, appState.settings]
   );
   const effectiveHomeActions = useMemo(
     () => getEffectiveHomeQuickActions(appState.settings, false, now).filter((a) => a.enabled),
@@ -452,7 +456,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     ? null
     : effectiveHomeActions.find((a) => a.id === activeBoardAction) ?? openHomeActions[0] ?? null;
   const isModalActionOpen = activeCustomCmd
-    ? isCustomCommandOpenAt(activeCustomCmd, now)
+    ? isCustomCommandOpenAt(activeCustomCmd, now, appState.settings)
     : Boolean(modalActionConfig && isHomeActionOpenAt(modalActionConfig.id, now, appState.settings));
   const closeAndLockBoard = () => {
     setSchoolBoardOpen(false);
@@ -1616,13 +1620,36 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
 
               {/* Unified Chronological Command Buttons (Sorted Earliest -> Latest) */}
               <div className="space-y-2 pt-1">
-                <div className="text-xs font-extrabold text-[#6E5C52] flex items-center justify-between gap-2">
-                  <span>
-                    ⏰{' '}
-                    {lang === 'th'
-                      ? `ปุ่มคำสั่งเรียงตามเวลา (${visibleUnifiedCommands.length} คำสั่ง)`
-                      : `Commands in Time Order (${visibleUnifiedCommands.length})`}
-                  </span>
+                <div className="text-xs font-extrabold text-[#6E5C52] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>
+                      ⏰{' '}
+                      {lang === 'th'
+                        ? `ปุ่มคำสั่งเรียงตามเวลา (${visibleUnifiedCommands.length} คำสั่ง)`
+                        : `Commands in Time Order (${visibleUnifiedCommands.length})`}
+                    </span>
+                    <span
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
+                        now.getDay() === 0 || now.getDay() === 6 || isPublicHolidayToday
+                          ? 'border-[#EED08B] bg-[#FFF6DF] text-[#7A5411]'
+                          : now.getDay() === 5
+                          ? 'border-[#F4C2D7] bg-[#FFF0F6] text-[#8E1B4C]'
+                          : 'border-[#BBDDF2] bg-[#E8F4FC] text-[#1F4E78]'
+                      }`}
+                    >
+                      {now.getDay() === 0 || now.getDay() === 6 || isPublicHolidayToday
+                        ? lang === 'th'
+                          ? '☀️ โซนวันหยุด (ส–อา / นักขัตฤกษ์)'
+                          : '☀️ Holiday Zone'
+                        : now.getDay() === 5
+                        ? lang === 'th'
+                          ? '🎈 โซนวันศุกร์ Free Day'
+                          : '🎈 Friday Free Day'
+                        : lang === 'th'
+                        ? '🏫 โซนวันไปโรงเรียน (จ–ศ)'
+                        : '🏫 School Day Zone'}
+                    </span>
+                  </div>
                   {visibleCustomCommands.length > 0 && (
                     <span className="text-[11px] font-semibold text-[#6E5C52]">
                       ⚡ {lang === 'th' ? `เพิ่มเอง ${visibleCustomCommands.length}/20` : `${visibleCustomCommands.length}/20 custom`}
@@ -1639,41 +1666,44 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                 {visibleUnifiedCommands.map((entry) => {
                   if (entry.source === 'custom') {
                     const cmd = entry.cmd;
-                    const isOpen = isCustomCommandOpenAt(cmd, now);
+                    const isOpen = isCustomCommandOpenAt(cmd, now, appState.settings);
                     const isPenaltyCmd = cmd.kind === 'penalty';
                     const eligibleKids = kids.filter((k) => canKidUseCommand(cmd.id, k, appState.settings, now));
                     const doneCount = eligibleKids.filter((k) => isCustomCommandDoneForKid(cmd, k, now)).length;
                     const permSummary = getCommandPermissionSummary(cmd.id, kids, lang, appState.settings, now);
                     const authMeta = getCommandAuthModeMeta(permSummary.authMode, lang);
+                    const dayBadge = cmd.daySchedule && cmd.daySchedule.scope !== 'all_days'
+                      ? formatCommandDayScheduleBadge(cmd.daySchedule, lang)
+                      : null;
                     return (
-                      <div key={cmd.id} className="flex items-stretch gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isOpen) {
-                              onShowAlert({
-                                icon: '🔒',
-                                title:
-                                  lang === 'th'
-                                    ? `คำสั่ง "${cmd.titleTh}" ล็อกอยู่นอกเวลา`
-                                    : `"${cmd.titleEn}" Locked`,
-                                message:
-                                  lang === 'th'
-                                    ? `เปิดให้กดช่วงเวลา ${formatCustomCommandWindow(cmd, lang)} ค่ะ`
-                                    : `Open during ${formatCustomCommandWindow(cmd, lang)}.`,
-                                tone: 'pink',
-                              });
-                              return;
-                            }
-                            setQuickActionsMenuOpen(false);
-                            if (permSummary.authMode === 'staff_pin') {
-                              setPendingBoardUnlock({ type: 'custom', cmdId: cmd.id });
-                            } else {
-                              openCommandBoardDirect({ type: 'custom', cmdId: cmd.id }, false);
-                            }
-                          }}
-                          aria-disabled={!isOpen}
-                          className={`flex-1 rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      <button
+                        key={cmd.id}
+                        type="button"
+                        onClick={() => {
+                          if (!isOpen) {
+                            onShowAlert({
+                              icon: '🔒',
+                              title:
+                                lang === 'th'
+                                  ? `คำสั่ง "${cmd.titleTh}" ล็อกอยู่นอกเวลา`
+                                  : `"${cmd.titleEn}" Locked`,
+                              message:
+                                lang === 'th'
+                                  ? `เปิดให้กดช่วงเวลา ${formatCustomCommandWindow(cmd, lang)} ค่ะ`
+                                  : `Open during ${formatCustomCommandWindow(cmd, lang)}.`,
+                              tone: 'pink',
+                            });
+                            return;
+                          }
+                          setQuickActionsMenuOpen(false);
+                          if (permSummary.authMode === 'staff_pin') {
+                            setPendingBoardUnlock({ type: 'custom', cmdId: cmd.id });
+                          } else {
+                            openCommandBoardDirect({ type: 'custom', cmdId: cmd.id }, false);
+                          }
+                        }}
+                        aria-disabled={!isOpen}
+                        className={`w-full rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                             isOpen
                               ? isPenaltyCmd
                                 ? 'border-[#E89EB0] bg-[#FFE8EE] hover:bg-[#FFD8E2] text-[#7D1D36]'
@@ -1695,6 +1725,11 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                                 {isPenaltyCmd && (
                                   <span className="rounded-md bg-[#FFE2E8] border border-[#EE9CAF] px-1.5 py-0.5 text-[10px] font-extrabold text-[#8B1D36] shrink-0">
                                     {lang === 'th' ? 'บทลงโทษ' : 'Penalty'}
+                                  </span>
+                                )}
+                                {dayBadge && (
+                                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${dayBadge.toneClass}`}>
+                                    {dayBadge.icon} {dayBadge.label}
                                   </span>
                                 )}
                                 {permSummary.restricted && (
@@ -1729,18 +1764,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                               ? 'ล็อกนอกเวลา'
                               : 'Locked'}
                           </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPendingBoardUnlock({ type: 'delete_custom', cmdId: cmd.id })
-                          }
-                          title={lang === 'th' ? 'ลบคีย์ลัดนี้' : 'Delete Shortcut'}
-                          className="rounded-2xl border border-[#F3C5CE] bg-[#FFF2F5] hover:bg-[#FADADD] px-3 text-xs font-bold text-[#8B1D36] cursor-pointer shrink-0"
-                        >
-                          🗑️
-                        </button>
-                      </div>
+                      </button>
                     );
                   }
 
@@ -1853,10 +1877,6 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             ? lang === 'th'
               ? '🔐 ใส่รหัส PIN พี่เลี้ยง/ผู้สร้างเพื่อเพิ่มปุ่มคำสั่งใหม่'
               : '🔐 Staff PIN to Add Command Button'
-            : pendingBoardUnlock?.type === 'delete_custom'
-            ? lang === 'th'
-              ? '🔐 ใส่รหัส PIN พี่เลี้ยงเพื่อลบคำสั่งคีย์ลัด'
-              : '🔐 Staff PIN to Delete Shortcut'
             : pendingBoardUnlock?.type === 'manage_commands'
             ? lang === 'th'
               ? '🔐 ใส่รหัส PIN พี่เลี้ยง/ผู้สร้างเพื่อตั้งค่าปุ่มคำสั่ง'
@@ -1900,11 +1920,6 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             }
             if (unlockJob.type === 'manage_commands') {
               setCommandManagerMode('manager');
-              return;
-            }
-            if (unlockJob.type === 'delete_custom') {
-              const nextList = customQuickCommands.filter((c) => c.id !== unlockJob.cmdId);
-              onSaveCustomQuickCommands?.(nextList);
               return;
             }
             openCommandBoardDirect(unlockJob, true);

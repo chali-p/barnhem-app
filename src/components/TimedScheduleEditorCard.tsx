@@ -59,7 +59,9 @@ export const TimedScheduleEditorCard: React.FC<TimedScheduleEditorCardProps> = (
     const outSchedule: Record<string, TimedScheduleSlot> = {};
     for (const a of effectiveActions) {
       const slot = draftSlots[a.id];
+      const existingSlot = settings?.timedCommandSchedule?.[a.id];
       outSchedule[a.id] = {
+        ...(existingSlot ?? {}),
         startMins: parseHHMM(slot?.start ?? '', a.startMins),
         endMins: parseHHMM(slot?.end ?? '', a.endMins),
       };

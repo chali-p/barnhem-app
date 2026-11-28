@@ -3,6 +3,8 @@ import {
   AppSettings,
   CommandAccessRule,
   CommandAuthMode,
+  CommandDaySchedule,
+  CommandDayScope,
   CustomQuickCommand,
   Language,
   LoginCommandType,
@@ -14,19 +16,32 @@ import {
   canKidUseCommand,
   compareLoginCommandsByTime,
   DEFAULT_HOMEWORK_CURFEW_MINS,
+  doesDayScheduleAppearInZone,
+  formatCommandDayScheduleBadge,
   getAutoReturnPhoneRuleConfig,
   getCommandAuthMode,
   getCommandAuthModeMeta,
+  getDefaultCoreCommandDaySchedule,
   getEffectiveCustomQuickCommands,
   getEffectiveHomeQuickActions,
   getPenaltyPresetMeta,
   getPenaltySummaryText,
+  getPrimaryCommandZone,
   HOME_QUICK_ACTIONS,
   HomeQuickActionId,
   minsToHHMM,
+  normalizeCommandDaySchedule,
   PENALTY_PRESET_OPTIONS,
 } from '../utils/expressKiosk';
 import { formatHHMMAs12Hour, TimeAmPmInput } from './TimeAmPmInput';
+import {
+  buildSettingsPatchFromImport,
+  exportLoginCommandsToExcel,
+  formatImportDayBadge,
+  ParsedExcelImportResult,
+  parseLoginCommandsFromWorkbook,
+} from '../utils/loginCommandsExcel';
+import { buildBarnhemDesignedCommandsPreset } from '../utils/loginCommandsPreset';
 
 interface LoginCommandsSettingsCardProps {
   members: Member[];
@@ -37,6 +52,8 @@ interface LoginCommandsSettingsCardProps {
   onClose?: () => void;
   initialCreateType?: LoginCommandType | null;
   directModalOnly?: boolean;
+  canImport?: boolean;
+  canDelete?: boolean;
 }
 
 interface UnifiedLoginCommandItem {
@@ -56,12 +73,25 @@ interface UnifiedLoginCommandItem {
   penaltyNote: string;
   commandType: LoginCommandType;
   authMode: CommandAuthMode;
+  daySchedule: CommandDaySchedule;
   enabled: boolean;
   eligibleKidIds: string[];
   customKind?: CustomQuickCommand['kind'];
   alwaysOpen?: boolean;
   defaultNote?: string;
 }
+
+type CommandZoneFilter = 'all' | 'school' | 'friday' | 'holiday';
+
+const DAY_PICKER_BUTTONS: Array<{ day: number; th: string; en: string }> = [
+  { day: 1, th: 'จ', en: 'Mon' },
+  { day: 2, th: 'อ', en: 'Tue' },
+  { day: 3, th: 'พ', en: 'Wed' },
+  { day: 4, th: 'พฤ', en: 'Thu' },
+  { day: 5, th: 'ศ', en: 'Fri' },
+  { day: 6, th: 'ส', en: 'Sat' },
+  { day: 0, th: 'อา', en: 'Sun' },
+];
 
 interface EditorDraftState {
   mode: 'edit' | 'create';
@@ -72,6 +102,7 @@ interface EditorDraftState {
   emoji: string;
   titleTh: string;
   descriptionTh: string;
+  daySchedule: CommandDaySchedule;
   startHHMM: string;
   earlyGraceMins: number;
   deadlineHHMM: string;
@@ -148,21 +179,36 @@ function getInitialEligibleKidIds(
 
 function createDefaultDraft(
   initialType: LoginCommandType,
-  kids: Member[]
+  kids: Member[],
+  initialDayScope: CommandDayScope = 'all_days'
 ): EditorDraftState {
   const isPenalty = initialType === 'penalty';
+  const isHoliday = initialDayScope === 'weekends_holidays';
+  const isFriday = initialDayScope === 'friday_freeday';
+  const defaultSchedule: CommandDaySchedule =
+    initialDayScope === 'custom_days'
+      ? { scope: 'custom_days', daysOfWeek: [1, 2, 3, 4, 5], includePublicHoliday: false }
+      : { scope: initialDayScope };
+
   return {
     mode: 'create',
     isCore: false,
     customKind: isPenalty ? 'penalty' : 'custom_checkin',
     commandType: initialType,
-    emoji: isPenalty ? '⚖️' : '⚡',
+    emoji: isPenalty ? '⚖️' : isHoliday ? '☀️' : isFriday ? '🎈' : '⚡',
     titleTh: '',
-    descriptionTh: isPenalty ? 'บันทึกบทลงโทษทันทีเมื่อกดยืนยัน' : '',
-    startHHMM: isPenalty ? '00:00' : '08:00',
+    descriptionTh: isPenalty
+      ? 'บันทึกบทลงโทษทันทีเมื่อกดยืนยัน'
+      : isHoliday
+      ? 'คำสั่งเช็คชื่อเฉพาะวันหยุด (เสาร์–อาทิตย์ / นักขัตฤกษ์)'
+      : isFriday
+      ? 'คำสั่งเช็คชื่อเฉพาะวันศุกร์ Free Day'
+      : '',
+    daySchedule: defaultSchedule,
+    startHHMM: isPenalty ? '00:00' : isHoliday ? '08:15' : '08:00',
     earlyGraceMins: isPenalty ? 0 : 5,
-    deadlineHHMM: isPenalty ? '23:59' : '08:30',
-    endHHMM: isPenalty ? '23:59' : '09:00',
+    deadlineHHMM: isPenalty ? '23:59' : isHoliday ? '08:35' : '08:30',
+    endHHMM: isPenalty ? '23:59' : isHoliday ? '09:00' : '09:00',
     authMode: isPenalty ? 'staff_pin' : 'self_tap',
     rewardStars: isPenalty ? 0 : 5,
     penaltyPreset: isPenalty ? 'deduct_free_day' : 'no_fine_zero_stars',
@@ -183,6 +229,8 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
   onClose,
   initialCreateType = null,
   directModalOnly = false,
+  canImport = false,
+  canDelete = false,
 }) => {
   const kids = useMemo(() => members.filter((m) => m.role === 'kid'), [members]);
 
@@ -220,6 +268,10 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
       penaltyNote: act.penaltyNote,
       commandType: act.commandType,
       authMode: getCommandAuthMode(act.id, settings),
+      daySchedule: normalizeCommandDaySchedule(
+        act.daySchedule,
+        getDefaultCoreCommandDaySchedule(act.id)
+      ),
       enabled: act.enabled,
       eligibleKidIds: getInitialEligibleKidIds(act.id, kids, settings),
     }));
@@ -250,6 +302,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
         (cmd.kind === 'penalty' ? 'หัก Free Day 1 วัน' : 'ไม่ได้ดาวเมื่อเลยเส้นตาย'),
       commandType: cmd.kind === 'penalty' ? 'penalty' : 'routine',
       authMode: getCommandAuthMode(cmd.id, settings),
+      daySchedule: normalizeCommandDaySchedule(cmd.daySchedule, { scope: 'all_days' }),
       enabled: cmd.enabled !== false,
       eligibleKidIds: getInitialEligibleKidIds(cmd.id, kids, settings),
       customKind: cmd.kind,
@@ -260,6 +313,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
     return [...coreItems, ...customItems].sort(compareLoginCommandsByTime);
   }, [effectiveCoreActions, customCommands, kids, settings]);
 
+  const [activeZoneTab, setActiveZoneTab] = useState<CommandZoneFilter>('all');
   const [draft, setDraft] = useState<EditorDraftState | null>(() =>
     initialCreateType ? createDefaultDraft(initialCreateType, members.filter((m) => m.role === 'kid')) : null
   );
@@ -271,6 +325,130 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
     null
   );
   const [newAutoPenaltyTextInput, setNewAutoPenaltyTextInput] = useState('');
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [importParsed, setImportParsed] = useState<ParsedExcelImportResult | null>(null);
+  const [replaceCustomCommands, setReplaceCustomCommands] = useState(false);
+
+  const handleExportExcel = () => {
+    try {
+      const filename = exportLoginCommandsToExcel(unifiedCommands, kids, settings, new Date());
+      onShowAlert({
+        icon: '📊',
+        title: lang === 'th' ? 'ส่งออกไฟล์ Excel เรียบร้อย!' : 'Excel Exported!',
+        message:
+          lang === 'th'
+            ? `ดาวน์โหลดไฟล์ ${filename} (${unifiedCommands.length} ปุ่ม + คู่มือและรายชื่อน้อง) แล้วค่ะ สามารถแก้ไขใน Excel แล้วนำกลับมาอัปเดตทีเดียวได้เลย`
+            : `Downloaded ${filename} (${unifiedCommands.length} commands + kid roster guide).`,
+        tone: 'mint',
+      });
+    } catch {
+      onShowAlert({
+        icon: '⚠️',
+        title: lang === 'th' ? 'ส่งออก Excel ไม่สำเร็จ' : 'Excel Export Failed',
+        message:
+          lang === 'th'
+            ? 'เกิดข้อผิดพลาดขณะสร้างไฟล์ Excel กรุณาลองใหม่อีกครั้งค่ะ'
+            : 'Could not generate Excel file. Please try again.',
+        tone: 'pink',
+      });
+    }
+  };
+
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportFileName(file.name);
+    const buffer = await file.arrayBuffer();
+    const parsed = parseLoginCommandsFromWorkbook(buffer, kids, settings, lang);
+    setImportParsed(parsed);
+  };
+
+  const handleConfirmBulkImport = () => {
+    if (!importParsed || importParsed.rows.length === 0 || importParsed.errors.length > 0) {
+      return;
+    }
+    const patch = buildSettingsPatchFromImport(
+      importParsed,
+      settings,
+      kids,
+      replaceCustomCommands
+    );
+    onUpdateSettings(patch);
+    const importedCount = importParsed.rows.length;
+    setImportModalOpen(false);
+    setImportParsed(null);
+    setImportFileName('');
+    onShowAlert({
+      icon: '✅',
+      title:
+        lang === 'th'
+          ? `นำเข้าปุ่มคำสั่ง ${importedCount} รายการสำเร็จ!`
+          : `Imported ${importedCount} Commands!`,
+      message:
+        lang === 'th'
+          ? `อัปเดตปุ่มมาตรฐาน ${importParsed.coreCount} ปุ่ม · ปุ่มสร้างเอง/บทลงโทษ ${
+              importParsed.customUpdateCount + importParsed.customNewCount
+            } ปุ่มเข้าสู่ระบบเรียบร้อยแล้วค่ะ`
+          : `Updated ${importParsed.coreCount} standard and ${
+              importParsed.customUpdateCount + importParsed.customNewCount
+            } custom buttons.`,
+      tone: 'mint',
+    });
+  };
+
+  // Preview maps so admin sees actual Saturday/Friday auto-adjusted schedule hints inside Holiday/Friday zone tabs
+  const saturdayPreviewMap = useMemo(() => {
+    const sampleSat = new Date(2026, 10, 28, 8, 20, 0); // Saturday
+    const list = getEffectiveHomeQuickActions(settings, false, sampleSat);
+    return new Map(list.map((a) => [a.id, a]));
+  }, [settings]);
+
+  const sundayPreviewMap = useMemo(() => {
+    const sampleSun = new Date(2026, 10, 29, 8, 10, 0); // Sunday
+    const list = getEffectiveHomeQuickActions(
+      { ...settings, isPublicHolidayToday: false },
+      false,
+      sampleSun
+    );
+    return new Map(list.map((a) => [a.id, a]));
+  }, [settings]);
+
+  const fridayPreviewMap = useMemo(() => {
+    const sampleFri = new Date(2026, 10, 27, 16, 0, 0); // Friday
+    const list = getEffectiveHomeQuickActions(
+      { ...settings, isPublicHolidayToday: false },
+      false,
+      sampleFri
+    );
+    return new Map(list.map((a) => [a.id, a]));
+  }, [settings]);
+
+  const zoneGrouped = useMemo(() => {
+    const school: UnifiedLoginCommandItem[] = [];
+    const friday: UnifiedLoginCommandItem[] = [];
+    const holiday: UnifiedLoginCommandItem[] = [];
+    const everyday: UnifiedLoginCommandItem[] = [];
+    for (const item of unifiedCommands) {
+      const z = getPrimaryCommandZone(item.daySchedule);
+      if (z === 'school') school.push(item);
+      else if (z === 'friday') friday.push(item);
+      else if (z === 'holiday') holiday.push(item);
+      else everyday.push(item);
+    }
+    return { school, friday, holiday, everyday };
+  }, [unifiedCommands]);
+
+  const zoneCounts = useMemo(
+    () => ({
+      all: unifiedCommands.length,
+      school: unifiedCommands.filter((i) => doesDayScheduleAppearInZone(i.daySchedule, 'school')).length,
+      friday: unifiedCommands.filter((i) => doesDayScheduleAppearInZone(i.daySchedule, 'friday')).length,
+      holiday: unifiedCommands.filter((i) => doesDayScheduleAppearInZone(i.daySchedule, 'holiday')).length,
+    }),
+    [unifiedCommands]
+  );
 
   const autoReturnRule = useMemo(
     () => getAutoReturnPhoneRuleConfig(settings),
@@ -382,11 +560,23 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
     }
   };
 
-  const openCreateModal = (initialType: LoginCommandType) => {
+  const openCreateModal = (
+    initialType: LoginCommandType,
+    initialDayScope?: CommandDayScope
+  ) => {
     setAddingPenaltyText(false);
     setNewPenaltyTextInput('');
     setShowEmojiPicker(false);
-    setDraft(createDefaultDraft(initialType, kids));
+    const scopeFromTab: CommandDayScope =
+      initialDayScope ??
+      (activeZoneTab === 'school'
+        ? 'school_days'
+        : activeZoneTab === 'friday'
+        ? 'friday_freeday'
+        : activeZoneTab === 'holiday'
+        ? 'weekends_holidays'
+        : 'all_days');
+    setDraft(createDefaultDraft(initialType, kids, scopeFromTab));
   };
 
   const openEditModal = (item: UnifiedLoginCommandItem) => {
@@ -403,6 +593,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
       emoji: item.emoji,
       titleTh: item.titleTh,
       descriptionTh: item.descriptionTh,
+      daySchedule: normalizeCommandDaySchedule(item.daySchedule, { scope: 'all_days' }),
       startHHMM: minsToHHMM(item.startMins),
       earlyGraceMins: item.earlyGraceMins,
       deadlineHHMM: minsToHHMM(item.deadlineMins),
@@ -437,6 +628,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
         penaltyPreset: prevSlot?.penaltyPreset ?? item.penaltyPreset,
         penaltyNote: prevSlot?.penaltyNote ?? item.penaltyNote,
         commandType: prevSlot?.commandType ?? item.commandType,
+        daySchedule: prevSlot?.daySchedule ?? item.daySchedule,
         hidden: prevSlot?.hidden ?? false,
         enabled: nextEnabled,
       };
@@ -560,34 +752,124 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
     });
   };
 
+  const applyDesigned15PresetNow = () => {
+    const presetPatch = buildBarnhemDesignedCommandsPreset(kids, settings);
+    onUpdateSettings({
+      ...presetPatch,
+      homeworkCurfewMins: DEFAULT_HOMEWORK_CURFEW_MINS,
+    });
+    onShowAlert({
+      icon: '✨',
+      title:
+        lang === 'th'
+          ? 'อัปเดตปุ่มคำสั่ง 15 รายการสำเร็จ!'
+          : '15 Designed Commands Applied!',
+      message:
+        lang === 'th'
+          ? 'ระบบอัปเดตทั้ง 15 ปุ่ม (เวลาเปิด-ปิด, เส้นตาย, วันใช้งาน, ดาว, บทลงโทษ และรายชื่อน้อง) เข้าสู่ระบบเรียบร้อยแล้วค่ะ สามารถกดส่งออก Excel เพื่อเก็บไฟล์ล่าสุดได้ทันทีเลย'
+          : 'All 15 designed commands are now live! You can export the updated Excel workbook right away.',
+      tone: 'mint',
+      confirmLabel: lang === 'th' ? '📊 ส่งออก Excel (.xlsx) ตอนนี้เลย' : '📊 Export Excel Now',
+      onConfirm: () => {
+        try {
+          const freshSettings: Partial<AppSettings> = {
+            ...settings,
+            ...presetPatch,
+            homeworkCurfewMins: DEFAULT_HOMEWORK_CURFEW_MINS,
+          };
+          const coreActions = getEffectiveHomeQuickActions(freshSettings, false).map((act) => ({
+            id: act.id,
+            isCore: true,
+            emoji: act.emoji,
+            titleTh: act.titleTh,
+            titleEn: act.titleEn,
+            descriptionTh: act.descriptionTh,
+            descriptionEn: act.descriptionEn,
+            startMins: act.startMins,
+            endMins: act.endMins,
+            earlyGraceMins: act.earlyGraceMins,
+            deadlineMins: act.deadlineMins,
+            rewardStars: act.rewardStars,
+            penaltyPreset: act.penaltyPreset,
+            penaltyNote: act.penaltyNote,
+            commandType: act.commandType,
+            authMode: getCommandAuthMode(act.id, freshSettings),
+            daySchedule: normalizeCommandDaySchedule(
+              act.daySchedule,
+              getDefaultCoreCommandDaySchedule(act.id)
+            ),
+            enabled: act.enabled,
+            eligibleKidIds: getInitialEligibleKidIds(act.id, kids, freshSettings),
+          }));
+          const customItems = (presetPatch.customQuickCommands ?? []).map((cmd) => ({
+            id: cmd.id,
+            isCore: false,
+            emoji: cmd.emoji,
+            titleTh: cmd.titleTh,
+            titleEn: cmd.titleEn,
+            descriptionTh: cmd.descriptionTh || '',
+            descriptionEn: cmd.descriptionEn || '',
+            startMins: cmd.startMins ?? 0,
+            endMins: cmd.endMins ?? 23 * 60 + 59,
+            earlyGraceMins: cmd.earlyGraceMins ?? 0,
+            deadlineMins: cmd.deadlineMins ?? cmd.endMins ?? 23 * 60 + 59,
+            rewardStars: cmd.starsDelta ?? 0,
+            penaltyPreset: cmd.penaltyPreset ?? 'no_fine_zero_stars',
+            penaltyNote: cmd.penaltyNote ?? '',
+            commandType: (cmd.kind === 'penalty' ? 'penalty' : 'routine') as LoginCommandType,
+            authMode: getCommandAuthMode(cmd.id, freshSettings),
+            daySchedule: normalizeCommandDaySchedule(cmd.daySchedule, { scope: 'all_days' }),
+            enabled: cmd.enabled !== false,
+            eligibleKidIds: getInitialEligibleKidIds(cmd.id, kids, freshSettings),
+            customKind: cmd.kind,
+          }));
+          const combined = [...coreActions, ...customItems].sort(compareLoginCommandsByTime);
+          exportLoginCommandsToExcel(combined, kids, freshSettings, new Date());
+        } catch {
+          // ignore export error inside secondary button
+        }
+      },
+    });
+  };
+
+  const handleApplyDesigned15Preset = () => {
+    onShowAlert({
+      icon: '✨',
+      title:
+        lang === 'th'
+          ? 'อัปเดตข้อมูลเป็นชุดคำสั่งที่ออกแบบ (15 ปุ่ม)?'
+          : 'Load Designed 15-Command Preset?',
+      message:
+        lang === 'th'
+          ? 'ระบบจะบันทึกข้อมูลทั้ง 15 ปุ่มที่ออกแบบไว้ (กินข้าวเช้า, ไปโรงเรียนเด็กเล็ก/เด็กโต, ตื่นเสาร์เด็กโต/เล็ก, เก็บมือถือบ่ายวันหยุด, กลับบ้าน, ตรวจชุด, รับมือถือวันหยุด, ใช้คอม, ดูการ์ตูน, ขอทำการบ้าน, คืนมือถือหลังทำการบ้าน/ฝึกงาน และบทลงโทษ) พร้อมรายชื่อน้องและวันใช้งานที่ถูกต้องเข้าสู่ระบบทันทีค่ะ'
+          : 'Applies all 15 designed commands with their schedules, star rules, penalties, and kid rosters.',
+      tone: 'mint',
+      confirmLabel: lang === 'th' ? '✨ ยืนยันอัปเดต 15 ปุ่มทันที' : '✨ Apply 15 Commands',
+      onConfirm: applyDesigned15PresetNow,
+    });
+  };
+
   const handleResetStandardButtons = () => {
     onShowAlert({
       icon: '🔄',
       title:
         lang === 'th'
-          ? `รีเซ็ตปุ่มมาตรฐานทั้ง ${HOME_QUICK_ACTIONS.length} ปุ่ม?`
-          : `Reset All ${HOME_QUICK_ACTIONS.length} Standard Buttons?`,
+          ? 'รีเซ็ตกลับเป็นชุดคำสั่งมาตรฐาน (15 ปุ่ม)?'
+          : 'Reset to Standard Designed Buttons (15)?',
       message:
         lang === 'th'
-          ? 'คืนค่าชื่อปุ่ม เวลาเปิด-ปิด กดก่อนเวลา เส้นตาย ดาวรางวัล บทลงโทษ และสิทธิ์การกดของปุ่มมาตรฐานทั้งหมดกลับเป็นค่าเริ่มต้นค่ะ'
-          : `Restore all ${HOME_QUICK_ACTIONS.length} standard buttons to default schedules, rewards, penalties, and permissions.`,
+          ? 'คืนค่าชื่อปุ่ม เวลาเปิด-ปิด เส้นตาย ดาวรางวัล บทลงโทษ วันใช้งาน และสิทธิ์น้องทั้ง 15 ปุ่มกลับเป็นค่ามาตรฐานที่ออกแบบไว้ค่ะ'
+          : 'Restore all 15 designed buttons to default schedules, rewards, penalties, and permissions.',
       tone: 'lavender',
       confirmLabel:
         lang === 'th'
-          ? `🔄 ยืนยันรีเซ็ต (${HOME_QUICK_ACTIONS.length} ปุ่ม)`
-          : `Reset ${HOME_QUICK_ACTIONS.length} Buttons`,
+          ? '🔄 ยืนยันรีเซ็ต (15 ปุ่ม)'
+          : 'Reset 15 Buttons',
       onConfirm: () => {
-        const nextSchedule: Record<string, TimedScheduleSlot> = {};
-        const nextPerms: Record<string, CommandAccessRule> = {
-          ...(settings.commandPermissions ?? {}),
-        };
-        for (const core of HOME_QUICK_ACTIONS) {
-          delete nextPerms[core.id];
-        }
+        const presetPatch = buildBarnhemDesignedCommandsPreset(kids, settings);
         onUpdateSettings({
-          timedCommandSchedule: nextSchedule,
+          ...presetPatch,
           homeworkCurfewMins: DEFAULT_HOMEWORK_CURFEW_MINS,
-          commandPermissions: nextPerms,
         });
       },
     });
@@ -633,10 +915,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
     const endMins = parseHHMMToMins(draft.endHHMM, 23 * 60 + 59);
     const deadlineMins = parseHHMMToMins(draft.deadlineHHMM, endMins);
     const earlyGraceMins = Math.max(0, Math.min(120, Math.round(Number(draft.earlyGraceMins) || 0)));
-    const rewardStars =
-      draft.commandType === 'penalty'
-        ? 0
-        : Math.max(0, Math.min(50, Math.round(Number(draft.rewardStars) || 0)));
+    const rewardStars = Math.max(0, Math.min(50, Math.round(Number(draft.rewardStars) || 0)));
     const cleanEmoji = draft.emoji.trim() || (draft.commandType === 'penalty' ? '⚖️' : '⚡');
     const cleanDesc = draft.descriptionTh.trim().slice(0, 140);
     const cleanPenaltyNote = draft.penaltyNote.trim().slice(0, 120);
@@ -652,6 +931,26 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
       allowedKidIds: isAllKidsSelected ? allKidIds : draft.allowedKidIds,
       authMode: draft.authMode,
     };
+
+    const normalizedDaySchedule = normalizeCommandDaySchedule(draft.daySchedule, {
+      scope: 'all_days',
+    });
+    if (
+      normalizedDaySchedule.scope === 'custom_days' &&
+      (!normalizedDaySchedule.daysOfWeek || normalizedDaySchedule.daysOfWeek.length === 0) &&
+      !normalizedDaySchedule.includePublicHoliday
+    ) {
+      onShowAlert({
+        icon: '📅',
+        title: lang === 'th' ? 'กรุณาเลือกอย่างน้อย 1 วัน' : 'Select at Least 1 Day',
+        message:
+          lang === 'th'
+            ? 'คุณเลือกโหมด "เลือกรายวันเอง" กรุณาติ๊กเลือกอย่างน้อย 1 วัน (หรือเลือกวันหยุดนักขัตฤกษ์) ก่อนบันทึกค่ะ'
+            : 'Please pick at least 1 day or public holiday before saving.',
+        tone: 'yellow',
+      });
+      return;
+    }
 
     if (draft.mode === 'edit' && draft.isCore && draft.targetId) {
       const actionId = draft.targetId as HomeQuickActionId;
@@ -673,6 +972,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
           penaltyPreset: draft.penaltyPreset,
           penaltyNote: cleanPenaltyNote,
           commandType: draft.commandType,
+          daySchedule: normalizedDaySchedule,
           enabled: draft.enabled,
           hidden: false,
         },
@@ -728,6 +1028,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
       starsDelta: rewardStars,
       penaltyPreset: draft.penaltyPreset,
       penaltyNote: cleanPenaltyNote,
+      daySchedule: normalizedDaySchedule,
       enabled: draft.enabled,
       defaultNote: draft.defaultNote || cleanDesc,
     };
@@ -773,6 +1074,36 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canImport && (
+              <button
+                type="button"
+                onClick={handleApplyDesigned15Preset}
+                className="rounded-xl border border-[#8FD4C6] bg-[#D9F6EE] hover:bg-[#C3EFE3] px-3 py-2 text-xs font-extrabold text-[#0F4C42] cursor-pointer transition-colors"
+              >
+                ✨ {lang === 'th' ? 'โหลดชุด 15 ปุ่มล่าสุด' : 'Load 15-Command Preset'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="rounded-xl border border-[#8FD4C6] bg-[#E8FAF6] hover:bg-[#D2F3EB] px-3 py-2 text-xs font-extrabold text-[#114A42] cursor-pointer transition-colors"
+            >
+              📊 {lang === 'th' ? 'ส่งออก Excel' : 'Export Excel'}
+            </button>
+            {canImport && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImportParsed(null);
+                  setImportFileName('');
+                  setReplaceCustomCommands(false);
+                  setImportModalOpen(true);
+                }}
+                className="rounded-xl border border-[#BFA8E6] bg-[#F2EBFC] hover:bg-[#E5D9FA] px-3 py-2 text-xs font-extrabold text-[#3E2B63] cursor-pointer transition-colors"
+              >
+                📥 {lang === 'th' ? 'นำเข้าจาก Excel ทีเดียว' : 'Bulk Import Excel'}
+              </button>
+            )}
             <button
               type="button"
               onClick={openAutoReturnRuleModal}
@@ -821,9 +1152,64 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
           </div>
         </div>
 
-        {/* 2-Column Grid of Command Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {unifiedCommands.map((item) => {
+        {/* Zone Switcher Tabs (แยกโซนวันไปโรงเรียน / วันศุกร์ Free Day / วันหยุด) */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#EFE5D9] pb-3">
+          {(
+            [
+              {
+                id: 'all' as const,
+                icon: '📋',
+                labelTh: `ทั้งหมด (แบ่งโซน · ${zoneCounts.all})`,
+                labelEn: `All Zones (${zoneCounts.all})`,
+                activeCls: 'border-[#3D322C] bg-[#3D322C] text-white',
+              },
+              {
+                id: 'school' as const,
+                icon: '🏫',
+                labelTh: `วันไปโรงเรียน จ–ศ (${zoneCounts.school})`,
+                labelEn: `School Days (${zoneCounts.school})`,
+                activeCls: 'border-[#1F4E78] bg-[#E8F4FC] text-[#1F4E78]',
+              },
+              {
+                id: 'friday' as const,
+                icon: '🎈',
+                labelTh: `วันศุกร์ Free Day (${zoneCounts.friday})`,
+                labelEn: `Friday Free Day (${zoneCounts.friday})`,
+                activeCls: 'border-[#8E1B4C] bg-[#FFF0F6] text-[#8E1B4C]',
+              },
+              {
+                id: 'holiday' as const,
+                icon: '☀️',
+                labelTh: `วันหยุด ส–อา/นักขัตฤกษ์ (${zoneCounts.holiday})`,
+                labelEn: `Weekends & Holidays (${zoneCounts.holiday})`,
+                activeCls: 'border-[#7A5411] bg-[#FFF6DF] text-[#7A5411]',
+              },
+            ] as const
+          ).map((tab) => {
+            const active = activeZoneTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveZoneTab(tab.id)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                  active
+                    ? tab.activeCls
+                    : 'border-[#E6DCD2] bg-white hover:bg-[#FAF5EF] text-[#5E4E45]'
+                }`}
+              >
+                {tab.icon} {lang === 'th' ? tab.labelTh : tab.labelEn}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Helper card renderer */}
+        {(() => {
+          const renderCommandCard = (
+            item: UnifiedLoginCommandItem,
+            previewMode?: CommandZoneFilter
+          ) => {
             const isPenalty = item.commandType === 'penalty';
             const authMeta = getCommandAuthModeMeta(item.authMode, lang);
             const penaltySummary = getPenaltySummaryText(
@@ -831,6 +1217,34 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
               item.penaltyNote,
               lang
             );
+            const dayBadge = formatCommandDayScheduleBadge(item.daySchedule, lang);
+            const satPreview =
+              previewMode === 'holiday' && item.isCore
+                ? saturdayPreviewMap.get(item.id as HomeQuickActionId)
+                : undefined;
+            const sunPreview =
+              previewMode === 'holiday' && item.isCore
+                ? sundayPreviewMap.get(item.id as HomeQuickActionId)
+                : undefined;
+            const friPreview =
+              previewMode === 'friday' && item.isCore
+                ? fridayPreviewMap.get(item.id as HomeQuickActionId)
+                : undefined;
+
+            const shownEmoji = friPreview?.emoji ?? satPreview?.emoji ?? item.emoji;
+            const shownTitleTh = friPreview?.titleTh ?? satPreview?.titleTh ?? item.titleTh;
+            const shownTitleEn = friPreview?.titleEn ?? satPreview?.titleEn ?? item.titleEn;
+            const shownDescTh =
+              friPreview?.descriptionTh ?? satPreview?.descriptionTh ?? item.descriptionTh;
+            const shownDescEn =
+              friPreview?.descriptionEn ?? satPreview?.descriptionEn ?? item.descriptionEn;
+            const shownStart = friPreview?.startMins ?? satPreview?.startMins ?? item.startMins;
+            const shownEnd = friPreview?.endMins ?? satPreview?.endMins ?? item.endMins;
+            const shownGrace =
+              friPreview?.earlyGraceMins ?? satPreview?.earlyGraceMins ?? item.earlyGraceMins;
+            const shownDeadline =
+              friPreview?.deadlineMins ?? satPreview?.deadlineMins ?? item.deadlineMins;
+
             return (
               <div
                 key={item.id}
@@ -843,16 +1257,21 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
                 {/* Row 1: Title + Badges + Controls */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="text-base shrink-0">{item.emoji}</span>
+                    <span className="text-base shrink-0">{shownEmoji}</span>
                     <span className="text-sm font-extrabold text-[#3D322C] truncate">
-                      {lang === 'th' ? item.titleTh : item.titleEn}
+                      {lang === 'th' ? shownTitleTh : shownTitleEn}
+                    </span>
+                    <span
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold shrink-0 ${dayBadge.toneClass}`}
+                    >
+                      {dayBadge.icon} {dayBadge.label}
                     </span>
                     {isPenalty && (
-                      <span className="rounded-full bg-[#FFE4EC] border border-[#F3B7C0] px-2 py-0.5 text-[10px] font-extrabold text-[#8B1D36] shrink-0">
+                      <span className="rounded-md bg-[#FFE4EC] border border-[#F3B7C0] px-2 py-0.5 text-[10px] font-extrabold text-[#8B1D36] shrink-0">
                         {lang === 'th' ? 'บทลงโทษ' : 'Penalty'}
                       </span>
                     )}
-                    <span className="rounded-full bg-[#FFF2C2] border border-[#F0D983] px-2 py-0.5 text-[10px] font-extrabold text-[#6E4F05] shrink-0 tabular-nums">
+                    <span className="rounded-md bg-[#FFF2C2] border border-[#F0D983] px-2 py-0.5 text-[10px] font-extrabold text-[#6E4F05] shrink-0 tabular-nums">
                       👥 ({item.eligibleKidIds.length}/{kids.length})
                     </span>
                   </div>
@@ -874,53 +1293,74 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
                     >
                       ✏️ {lang === 'th' ? 'แก้ไข' : 'Edit'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteItem(item)}
-                      title={lang === 'th' ? 'ลบปุ่มนี้' : 'Delete'}
-                      className="rounded-lg border border-[#F3C5CE] bg-[#FFEFF3] hover:bg-[#FADADD] px-2 py-1 text-[11px] font-bold text-[#8B1D36] cursor-pointer transition-colors"
-                    >
-                      🗑️
-                    </button>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteItem(item)}
+                        title={lang === 'th' ? 'ลบปุ่มนี้' : 'Delete'}
+                        className="rounded-lg border border-[#F3C5CE] bg-[#FFEFF3] hover:bg-[#FADADD] px-2 py-1 text-[11px] font-bold text-[#8B1D36] cursor-pointer transition-colors"
+                      >
+                        🗑️
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 {/* Row 2: Description */}
-                {item.descriptionTh && (
-                  <p className="text-xs text-[#6E5C52] leading-snug">
-                    {lang === 'th' ? item.descriptionTh : item.descriptionEn}
+                {shownDescTh && (
+                  <p className="text-xs text-[#6E5C52] leading-snug whitespace-pre-line">
+                    {lang === 'th' ? shownDescTh : shownDescEn}
                   </p>
                 )}
 
                 {/* Row 3: Timing details */}
                 <div className="text-[11px] text-[#6E5C52] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
                   <span>
-                    ⏰ {minsToHHMM(item.startMins)}–{minsToHHMM(item.endMins)}{' '}
+                    ⏰ {minsToHHMM(shownStart)}–{minsToHHMM(shownEnd)}{' '}
                     {lang === 'th' ? 'น.' : ''}
                   </span>
                   <span>·</span>
                   <span>
                     {lang === 'th'
-                      ? `กดก่อนเวลา ${item.earlyGraceMins} น.`
-                      : `Early ${item.earlyGraceMins}m`}
+                      ? `กดก่อนเวลา ${shownGrace} น.`
+                      : `Early ${shownGrace}m`}
                   </span>
                   <span>·</span>
                   <span className="font-extrabold text-[#9D174D]">
                     {lang === 'th'
-                      ? `เส้นตาย ${minsToHHMM(item.deadlineMins)} น.`
-                      : `Deadline ${minsToHHMM(item.deadlineMins)}`}
+                      ? `เส้นตาย ${minsToHHMM(shownDeadline)} น.`
+                      : `Deadline ${minsToHHMM(shownDeadline)}`}
                   </span>
                 </div>
+
+                {/* Weekend variation preview when viewing Holiday tab */}
+                {previewMode === 'holiday' &&
+                  item.isCore &&
+                  item.id === 'morning_school' &&
+                  sunPreview && (
+                    <div className="rounded-lg border border-[#EED08B] bg-[#FFFBEB] px-2.5 py-1 text-[10px] font-bold text-[#7A5411]">
+                      ☀️{' '}
+                      {lang === 'th'
+                        ? `วันอาทิตย์/นักขัตฤกษ์: กดเช็คอินไม่เกิน 08:15 น. (อนุโลมถึง ${minsToHHMM(sunPreview.deadlineMins)} น.) · วันเสาร์เปิดตื่น 08:15–08:35 น. (อนุโลม 08:36 น.)`
+                        : `Sunday/Holiday: by 08:15 (grace ${minsToHHMM(sunPreview.deadlineMins)}) · Saturday: 08:15–08:35 (grace 08:36)`}
+                    </div>
+                  )}
 
                 {/* Row 4: Auth mode + Reward + Penalty summary */}
                 <div className="text-[11px] text-[#5E4E45] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span className="font-semibold">
                     {authMeta.icon} {authMeta.shortLabel}
                   </span>
-                  {!isPenalty && item.rewardStars > 0 && (
+                  {item.rewardStars > 0 && (
                     <>
                       <span>·</span>
-                      <span className="font-bold text-[#8B5E00]">+{item.rewardStars} ⭐</span>
+                      <span
+                        className={`font-bold ${
+                          isPenalty ? 'text-[#9D174D]' : 'text-[#8B5E00]'
+                        }`}
+                      >
+                        {isPenalty ? `-${item.rewardStars} ⭐` : `+${item.rewardStars} ⭐`}
+                      </span>
                     </>
                   )}
                   <span>·</span>
@@ -958,8 +1398,212 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
                 )}
               </div>
             );
-          })}
-        </div>
+          };
+
+          if (activeZoneTab !== 'all') {
+            const zoneFiltered = unifiedCommands.filter((item) =>
+              doesDayScheduleAppearInZone(item.daySchedule, activeZoneTab)
+            );
+            const zoneScopeToCreate: CommandDayScope =
+              activeZoneTab === 'school'
+                ? 'school_days'
+                : activeZoneTab === 'friday'
+                ? 'friday_freeday'
+                : 'weekends_holidays';
+            const bannerMeta =
+              activeZoneTab === 'school'
+                ? {
+                    cls: 'border-[#BBDDF2] bg-[#F2F8FD] text-[#1F4E78]',
+                    title:
+                      lang === 'th'
+                        ? '🏫 โซนวันไปโรงเรียน (จันทร์–ศุกร์)'
+                        : '🏫 School Day Zone (Mon–Fri)',
+                    desc:
+                      lang === 'th'
+                        ? 'รวมคำสั่งที่เปิดใช้งานในวันไปโรงเรียน จ–ศ (ทั้งคำสั่งเฉพาะวันเรียน และคำสั่งที่ใช้ทุกวัน)'
+                        : 'Commands active on Mon–Fri school days.',
+                    addLabel:
+                      lang === 'th'
+                        ? '+ เพิ่มปุ่มเฉพาะวันไปโรงเรียน (จ–ศ)'
+                        : '+ Add School-Day Button',
+                  }
+                : activeZoneTab === 'friday'
+                ? {
+                    cls: 'border-[#F4C2D7] bg-[#FFF5FA] text-[#8E1B4C]',
+                    title:
+                      lang === 'th'
+                        ? '🎈 โซนวันศุกร์ Free Day'
+                        : '🎈 Friday Free Day Zone',
+                    desc:
+                      lang === 'th'
+                        ? 'วันศุกร์ปรับกลับบ้าน & เก็บมือถือ 15:00–18:00 น. · มารับมือถือ 18:15–22:45 น. (คืนวันศุกร์ไม่ต้องเก็บมือถือ)'
+                        : 'Friday adjusts Return Home (15:00–18:00) and Evening Phone Pickup (18:15–22:45).',
+                    addLabel:
+                      lang === 'th'
+                        ? '+ เพิ่มปุ่มเฉพาะวันศุกร์ Free Day'
+                        : '+ Add Friday Button',
+                  }
+                : {
+                    cls: 'border-[#EED08B] bg-[#FFF9EB] text-[#7A5411]',
+                    title:
+                      lang === 'th'
+                        ? '☀️ โซนวันหยุด (เสาร์–อาทิตย์ & วันนักขัตฤกษ์)'
+                        : '☀️ Weekend & Holiday Zone',
+                    desc:
+                      lang === 'th'
+                        ? 'วันเสาร์เปิดตื่น 08:15–08:35 น. (อนุโลม 08:36) · วันอาทิตย์/นักขัตฤกษ์ ≤ 08:15 น. (อนุโลม 08:25) · กลับบ้านเสาร์–อาทิตย์ 12:00–18:00 น.'
+                        : 'Saturday opens 08:15–08:35 (grace 08:36), Sunday/Holiday by 08:15 (grace 08:25).',
+                    addLabel:
+                      lang === 'th'
+                        ? '+ เพิ่มปุ่มเฉพาะวันหยุด (ส–อา / นักขัตฤกษ์)'
+                        : '+ Add Holiday Button',
+                  };
+
+            return (
+              <div className="space-y-3">
+                <div
+                  className={`rounded-2xl border p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 ${bannerMeta.cls}`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-extrabold">{bannerMeta.title}</div>
+                    <div className="text-[11px] opacity-85 mt-0.5">{bannerMeta.desc}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openCreateModal('routine', zoneScopeToCreate)}
+                    className="rounded-xl border border-current/25 bg-white hover:bg-white/80 px-3 py-1.5 text-xs font-extrabold cursor-pointer shrink-0"
+                  >
+                    {bannerMeta.addLabel}
+                  </button>
+                </div>
+
+                {zoneFiltered.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#DFD2C3] bg-[#FAF6F0] px-4 py-6 text-center text-xs font-semibold text-[#7B695F]">
+                    {lang === 'th'
+                      ? 'ยังไม่มีคำสั่งในโซนนี้ กดปุ่ม "+ เพิ่มปุ่ม" ด้านบนเพื่อสร้างได้เลยค่ะ'
+                      : 'No commands in this zone yet.'}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {zoneFiltered.map((item) => renderCommandCard(item, activeZoneTab))}
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          // 'all' view: Clearly separated Zone Sections
+          const sections: Array<{
+            key: string;
+            scopeToCreate: CommandDayScope;
+            titleTh: string;
+            titleEn: string;
+            subtitleTh: string;
+            subtitleEn: string;
+            containerCls: string;
+            headerCls: string;
+            addBtnLabelTh: string;
+            addBtnLabelEn: string;
+            items: UnifiedLoginCommandItem[];
+          }> = [
+            {
+              key: 'school',
+              scopeToCreate: 'school_days',
+              titleTh: `🏫 โซนวันไปโรงเรียน จันทร์–ศุกร์ (${zoneGrouped.school.length})`,
+              titleEn: `🏫 School Day Zone Mon–Fri (${zoneGrouped.school.length})`,
+              subtitleTh: 'คำสั่งที่แสดงเฉพาะวันไปโรงเรียน จ–ศ (ไม่โผล่ไปปนในวันเสาร์–อาทิตย์ / นักขัตฤกษ์)',
+              subtitleEn: 'Only visible on Mon–Fri school days.',
+              containerCls: 'border-[#BBDDF2] bg-[#F5FAFF]',
+              headerCls: 'text-[#1F4E78]',
+              addBtnLabelTh: '+ เพิ่มปุ่มวันไปโรงเรียน',
+              addBtnLabelEn: '+ Add School Button',
+              items: zoneGrouped.school,
+            },
+            {
+              key: 'holiday',
+              scopeToCreate: 'weekends_holidays',
+              titleTh: `☀️ โซนวันหยุด เสาร์–อาทิตย์ & นักขัตฤกษ์ (${zoneGrouped.holiday.length})`,
+              titleEn: `☀️ Weekend & Holiday Zone (${zoneGrouped.holiday.length})`,
+              subtitleTh:
+                'ปุ่มที่ตั้งไว้เฉพาะวันหยุด · ระบบปรับเช็คอินตื่นเช้าวันเสาร์ 08:15–08:35 น. และวันอาทิตย์/นักขัตฤกษ์ ≤ 08:15 น. อัตโนมัติ',
+              subtitleEn: 'Buttons exclusive to weekends & public holidays.',
+              containerCls: 'border-[#EED08B] bg-[#FFFAF0]',
+              headerCls: 'text-[#7A5411]',
+              addBtnLabelTh: '+ เพิ่มปุ่มวันหยุด',
+              addBtnLabelEn: '+ Add Holiday Button',
+              items: zoneGrouped.holiday,
+            },
+            {
+              key: 'friday',
+              scopeToCreate: 'friday_freeday',
+              titleTh: `🎈 โซนวันศุกร์ Free Day (${zoneGrouped.friday.length})`,
+              titleEn: `🎈 Friday Free Day Zone (${zoneGrouped.friday.length})`,
+              subtitleTh:
+                'วันศุกร์สลับกลับบ้าน & เก็บมือถือ 15:00–18:00 น. · มารับมือถือ 18:15–22:45 น. อัตโนมัติ',
+              subtitleEn: 'Friday Free Day special buttons & schedule.',
+              containerCls: 'border-[#F4C2D7] bg-[#FFF7FB]',
+              headerCls: 'text-[#8E1B4C]',
+              addBtnLabelTh: '+ เพิ่มปุ่มวันศุกร์',
+              addBtnLabelEn: '+ Add Friday Button',
+              items: zoneGrouped.friday,
+            },
+            {
+              key: 'everyday',
+              scopeToCreate: 'all_days',
+              titleTh: `🌐 โซนคำสั่งที่ใช้ทุกวัน (ทั้งวันไปโรงเรียน & วันหยุด · ${zoneGrouped.everyday.length})`,
+              titleEn: `🌐 Everyday Commands (School & Holiday · ${zoneGrouped.everyday.length})`,
+              subtitleTh:
+                'คำสั่งที่ใช้ร่วมกันทุกวัน (สามารถกด "✏️ แก้ไข" เพื่อเปลี่ยนให้เปิดเฉพาะวันไปโรงเรียน หรือเฉพาะวันหยุดได้ทุกปุ่มค่ะ)',
+              subtitleEn: 'Shared commands active across weekdays & weekends.',
+              containerCls: 'border-[#D9CCF0] bg-[#FAF7FF]',
+              headerCls: 'text-[#4C2F82]',
+              addBtnLabelTh: '+ เพิ่มปุ่มที่ใช้ทุกวัน',
+              addBtnLabelEn: '+ Add Everyday Button',
+              items: zoneGrouped.everyday,
+            },
+          ];
+
+          return (
+            <div className="space-y-4">
+              {sections.map((sec) => (
+                <div
+                  key={sec.key}
+                  className={`rounded-2xl border-2 p-3 sm:p-4 space-y-3 ${sec.containerCls}`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className={`min-w-0 ${sec.headerCls}`}>
+                      <div className="text-sm font-extrabold">
+                        {lang === 'th' ? sec.titleTh : sec.titleEn}
+                      </div>
+                      <p className="text-[11px] opacity-85 mt-0.5">
+                        {lang === 'th' ? sec.subtitleTh : sec.subtitleEn}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openCreateModal('routine', sec.scopeToCreate)}
+                      className={`rounded-xl border border-current/25 bg-white hover:bg-white/80 px-3 py-1.5 text-xs font-extrabold cursor-pointer shrink-0 ${sec.headerCls}`}
+                    >
+                      {lang === 'th' ? sec.addBtnLabelTh : sec.addBtnLabelEn}
+                    </button>
+                  </div>
+
+                  {sec.items.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-black/15 bg-white/70 px-3 py-3 text-center text-xs font-semibold text-[#7B695F]">
+                      {lang === 'th'
+                        ? 'ยังไม่มีปุ่มแยกเฉพาะโซนนี้ (สามารถสร้างใหม่หรือแก้ไขปุ่มที่มีอยู่ให้มาอยู่ในโซนนี้ได้ค่ะ)'
+                        : 'No dedicated buttons in this zone yet.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {sec.items.map((item) => renderCommandCard(item))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
         </section>
       )}
 
@@ -1142,6 +1786,170 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
                 </div>
               </div>
 
+              {/* 2.5 Day Schedule Selector (วันไปโรงเรียน / วันหยุด / เลือกรายวัน) */}
+              <div className="rounded-2xl border border-[#C8B7EB] bg-[#FBF9FF] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold text-[#3E2B63]">
+                    📅 {lang === 'th' ? 'วันที่เปิดใช้งานคำสั่ง (แบ่งโซนวันอัตโนมัติ)' : 'Active Days / Zone'}
+                  </label>
+                  <span className="text-[11px] font-bold text-[#5B4782]">
+                    {formatCommandDayScheduleBadge(draft.daySchedule, lang).icon}{' '}
+                    {formatCommandDayScheduleBadge(draft.daySchedule, lang).label}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        scope: 'all_days' as const,
+                        icon: '🌐',
+                        th: 'ทุกวัน',
+                        en: 'Every Day',
+                        activeCls: 'border-[#5B4782] bg-[#EFE9FB] text-[#3E2B63]',
+                      },
+                      {
+                        scope: 'school_days' as const,
+                        icon: '🏫',
+                        th: 'วันไปโรงเรียน (จ–ศ)',
+                        en: 'School Days (Mon–Fri)',
+                        activeCls: 'border-[#1F4E78] bg-[#E8F4FC] text-[#1F4E78]',
+                      },
+                      {
+                        scope: 'friday_freeday' as const,
+                        icon: '🎈',
+                        th: 'วันศุกร์ Free Day',
+                        en: 'Friday Free Day',
+                        activeCls: 'border-[#8E1B4C] bg-[#FFF0F6] text-[#8E1B4C]',
+                      },
+                      {
+                        scope: 'weekends_holidays' as const,
+                        icon: '☀️',
+                        th: 'วันหยุด (ส–อา/นักขัตฯ)',
+                        en: 'Weekends & Holidays',
+                        activeCls: 'border-[#8B5E00] bg-[#FFF6DF] text-[#7A5411]',
+                      },
+                      {
+                        scope: 'custom_days' as const,
+                        icon: '📅',
+                        th: 'เลือกรายวันเอง',
+                        en: 'Custom Days',
+                        activeCls: 'border-[#0F4C42] bg-[#E3F8F3] text-[#0F4C42]',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = draft.daySchedule.scope === opt.scope;
+                    return (
+                      <button
+                        key={opt.scope}
+                        type="button"
+                        onClick={() =>
+                          setDraft((prev) => {
+                            if (!prev) return prev;
+                            if (opt.scope === 'custom_days') {
+                              return {
+                                ...prev,
+                                daySchedule: {
+                                  scope: 'custom_days',
+                                  daysOfWeek:
+                                    prev.daySchedule.daysOfWeek && prev.daySchedule.daysOfWeek.length > 0
+                                      ? prev.daySchedule.daysOfWeek
+                                      : [1, 2, 3, 4, 5],
+                                  includePublicHoliday: Boolean(
+                                    prev.daySchedule.includePublicHoliday
+                                  ),
+                                },
+                              };
+                            }
+                            return {
+                              ...prev,
+                              daySchedule: { scope: opt.scope },
+                            };
+                          })
+                        }
+                        className={`rounded-xl border-2 px-2.5 py-2 text-xs font-extrabold text-left flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          selected
+                            ? opt.activeCls
+                            : 'border-[#E6DCD2] bg-white text-[#5E4E45] hover:bg-[#FAF6F0]'
+                        }`}
+                      >
+                        <span>{opt.icon}</span>
+                        <span className="truncate">{lang === 'th' ? opt.th : opt.en}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {draft.daySchedule.scope === 'custom_days' && (
+                  <div className="rounded-xl border border-[#DFD5F2] bg-white p-2.5 space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {DAY_PICKER_BUTTONS.map((d) => {
+                        const checked = (draft.daySchedule.daysOfWeek ?? []).includes(d.day);
+                        return (
+                          <button
+                            key={d.day}
+                            type="button"
+                            onClick={() =>
+                              setDraft((prev) => {
+                                if (!prev) return prev;
+                                const curr = prev.daySchedule.daysOfWeek ?? [];
+                                const exists = curr.includes(d.day);
+                                const nextDays = exists
+                                  ? curr.filter((x) => x !== d.day)
+                                  : [...curr, d.day].sort((a, b) => a - b);
+                                return {
+                                  ...prev,
+                                  daySchedule: {
+                                    ...prev.daySchedule,
+                                    scope: 'custom_days',
+                                    daysOfWeek: nextDays,
+                                  },
+                                };
+                              })
+                            }
+                            className={`min-w-[40px] rounded-lg border px-2.5 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                              checked
+                                ? 'border-[#3E2B63] bg-[#3E2B63] text-white'
+                                : 'border-[#DFD2C3] bg-[#FAF6F0] text-[#5E4E45] hover:bg-[#EFE7DC]'
+                            }`}
+                          >
+                            {lang === 'th' ? d.th : d.en}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-[#5B4782] cursor-pointer select-none pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.daySchedule.includePublicHoliday)}
+                        onChange={(e) =>
+                          setDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  daySchedule: {
+                                    ...prev.daySchedule,
+                                    scope: 'custom_days',
+                                    includePublicHoliday: e.target.checked,
+                                  },
+                                }
+                              : prev
+                          )
+                        }
+                        className="h-4 w-4 accent-[#3E2B63] rounded cursor-pointer"
+                      />
+                      <span>
+                        🎉{' '}
+                        {lang === 'th'
+                          ? 'เปิดใช้งานในวันหยุดนักขัตฤกษ์ด้วย'
+                          : 'Also active on Public Holidays'}
+                      </span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
               {/* 3. Time Box with AM/PM Picker */}
               <div className="rounded-2xl border border-[#EADCCB] bg-white p-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1234,20 +2042,25 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
 
                 <div className="sm:col-span-5 space-y-1">
                   <label className="block text-xs font-extrabold text-[#3D322C]">
-                    {lang === 'th' ? 'ดาวรางวัลเมื่อกดตรงเวลา (⭐)' : 'On-Time Star Reward (⭐)'}
+                    {draft.commandType === 'penalty'
+                      ? lang === 'th'
+                        ? 'หักดาวเมื่อบันทึกบทลงโทษ (⭐)'
+                        : 'Stars Deducted on Penalty (⭐)'
+                      : lang === 'th'
+                      ? 'ดาวรางวัลเมื่อกดตรงเวลา (⭐)'
+                      : 'On-Time Star Reward (⭐)'}
                   </label>
                   <input
                     type="number"
                     min={0}
                     max={50}
-                    disabled={draft.commandType === 'penalty'}
-                    value={draft.commandType === 'penalty' ? 0 : draft.rewardStars}
+                    value={draft.rewardStars}
                     onChange={(e) =>
                       setDraft((prev) =>
                         prev ? { ...prev, rewardStars: Number(e.target.value) } : prev
                       )
                     }
-                    className="w-full rounded-xl border-2 border-[#E6D16C] bg-white px-3 py-2 text-sm font-extrabold tabular-nums text-[#3D322C] disabled:bg-[#F5F1EB] disabled:text-[#9B8D84]"
+                    className="w-full rounded-xl border-2 border-[#E6D16C] bg-white px-3 py-2 text-sm font-extrabold tabular-nums text-[#3D322C]"
                   />
                 </div>
               </div>
@@ -2049,6 +2862,244 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Bulk Excel Import Modal (Creator Only) */}
+      {canImport && importModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#3D322C]/45 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setImportModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl max-h-[92dvh] flex flex-col rounded-[28px] border-2 border-[#C8B7EB] bg-[#FFFDF9] shadow-2xl overflow-hidden"
+          >
+            <div className="border-b border-[#EFE5D9] bg-[#F7F2FF] px-5 py-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-[#3E2B63] flex items-center gap-2">
+                  <span>📥</span>
+                  <span>
+                    {lang === 'th'
+                      ? 'นำเข้าข้อมูลปุ่มคำสั่งจาก Excel ทีเดียว (สำหรับผู้สร้าง)'
+                      : 'Bulk Import Command Buttons from Excel (Creator)'}
+                  </span>
+                </h3>
+                <p className="text-xs text-[#5E4A80] mt-0.5">
+                  {lang === 'th'
+                    ? 'รองรับไฟล์ .xlsx, .xls และ .csv ที่ส่งออกจากหน้านี้ แก้ไขชื่อ เวลา โซนวัน และรายชื่อน้องใน Excel แล้วนำเข้าทีเดียวได้เลยค่ะ'
+                    : 'Supports .xlsx, .xls, and .csv exported from this panel for one-click bulk updates.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(false)}
+                className="h-9 w-9 rounded-full bg-[#FADADD] hover:bg-[#F7C7CD] text-[#3D322C] font-bold cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              {/* Step 1: Download Template or Pick Excel File */}
+              <div className="rounded-2xl border-2 border-dashed border-[#C8B7EB] bg-[#FBF9FF] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-xs sm:text-sm font-extrabold text-[#3E2B63]">
+                    {importFileName
+                      ? `📄 ไฟล์ที่เลือก: ${importFileName}`
+                      : lang === 'th'
+                      ? 'เลือกไฟล์ Excel (.xlsx / .csv) เพื่อตรวจสอบตัวอย่างก่อนบันทึก'
+                      : 'Choose an Excel (.xlsx / .csv) file to preview before saving'}
+                  </div>
+                  <div className="text-[11px] text-[#6E5C52]">
+                    {lang === 'th'
+                      ? 'ระบบจะยังไม่บันทึกทับจนกว่าผู้สร้างจะตรวจสอบตารางตัวอย่างและกด "ยืนยันนำเข้าทั้งหมด"'
+                      : 'Nothing is saved until you review the preview table and confirm.'}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExportExcel}
+                    className="rounded-xl border border-[#8FD4C6] bg-[#E8FAF6] hover:bg-[#D2F3EB] px-3 py-2 text-xs font-extrabold text-[#114A42] cursor-pointer"
+                  >
+                    📊 {lang === 'th' ? 'โหลดไฟล์ปัจจุบัน (.xlsx)' : 'Download Current (.xlsx)'}
+                  </button>
+                  <label className="rounded-xl bg-[#3E2B63] hover:bg-[#2E1F4B] text-white px-4 py-2 text-xs font-extrabold cursor-pointer transition-colors">
+                    📂 {lang === 'th' ? 'เลือกไฟล์ Excel / CSV' : 'Choose Excel / CSV'}
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      onChange={handleImportFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Step 2: Errors / Warnings / Preview */}
+              {importParsed && (
+                <>
+                  {importParsed.errors.length > 0 && (
+                    <div className="rounded-2xl border border-[#E58AA0] bg-[#FFE8ED] p-3.5 space-y-1">
+                      {importParsed.errors.map((err, idx) => (
+                        <div key={idx} className="text-xs font-extrabold text-[#8B1D36]">
+                          ❌ {err}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {importParsed.warnings.length > 0 && (
+                    <div className="rounded-2xl border border-[#E8C84A] bg-[#FFF8D8] p-3.5 space-y-1 max-h-32 overflow-y-auto">
+                      <div className="text-xs font-extrabold text-[#5A4208]">
+                        ⚠️ {lang === 'th' ? 'ข้อสังเกตระหว่างอ่านไฟล์:' : 'Import Warnings:'}
+                      </div>
+                      {importParsed.warnings.map((w, idx) => (
+                        <div key={idx} className="text-[11px] text-[#6E5109]">
+                          • {w}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {importParsed.rows.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+                        <span className="rounded-lg bg-[#E8FAF6] border border-[#8FD4C6] text-[#114A42] px-2.5 py-1">
+                          📋 ทั้งหมด {importParsed.rows.length} ปุ่ม
+                        </span>
+                        <span className="rounded-lg bg-[#E8F4FC] border border-[#96C7EB] text-[#1F4E78] px-2.5 py-1">
+                          มาตรฐาน {importParsed.coreCount} ปุ่ม
+                        </span>
+                        <span className="rounded-lg bg-[#FFF6DF] border border-[#E7C67D] text-[#7A5411] px-2.5 py-1">
+                          สร้างเองอัปเดต {importParsed.customUpdateCount} · เพิ่มใหม่{' '}
+                          {importParsed.customNewCount} ปุ่ม
+                        </span>
+                      </div>
+
+                      <div className="rounded-2xl border border-[#EADCCB] bg-white overflow-hidden">
+                        <div className="max-h-72 overflow-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-[#FAF5EF] text-[#3D322C] sticky top-0 border-b border-[#EADCCB]">
+                              <tr>
+                                <th className="px-3 py-2 font-extrabold">ปุ่มคำสั่ง</th>
+                                <th className="px-3 py-2 font-extrabold">โซนวัน</th>
+                                <th className="px-3 py-2 font-extrabold">เวลา / เส้นตาย</th>
+                                <th className="px-3 py-2 font-extrabold">วิธียืนยัน</th>
+                                <th className="px-3 py-2 font-extrabold">ดาว</th>
+                                <th className="px-3 py-2 font-extrabold">สิทธิ์น้อง</th>
+                                <th className="px-3 py-2 font-extrabold">สถานะ</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#F3ECE3]">
+                              {importParsed.rows.map((r) => {
+                                const badge = formatImportDayBadge(r.daySchedule, lang);
+                                const authMeta = getCommandAuthModeMeta(r.authMode, lang);
+                                return (
+                                  <tr key={`${r.rowIndex}-${r.id}`} className="hover:bg-[#FFFBF6]">
+                                    <td className="px-3 py-2">
+                                      <div className="font-extrabold text-[#3D322C]">
+                                        {r.emoji} {r.titleTh}
+                                      </div>
+                                      <div className="text-[10px] text-[#7A685E]">
+                                        {r.isCore
+                                          ? 'มาตรฐาน'
+                                          : r.isNewCustom
+                                          ? 'เพิ่มใหม่'
+                                          : 'สร้างเอง'}
+                                        {r.commandType === 'penalty' ? ' · บทลงโทษ' : ''}
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap font-bold text-[#4E3F38]">
+                                      {badge}
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap tabular-nums text-[#3D322C]">
+                                      <div>
+                                        {minsToHHMM(r.startMins)}–{minsToHHMM(r.endMins)} น.
+                                      </div>
+                                      <div className="text-[10px] text-[#9D174D] font-bold">
+                                        เส้นตาย {minsToHHMM(r.deadlineMins)} น.
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap text-[11px] font-bold">
+                                      {authMeta.icon} {authMeta.shortLabel}
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap font-extrabold text-[#8B6508] tabular-nums">
+                                      {r.commandType === 'penalty' ? '-' : `+${r.rewardStars} ⭐`}
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap font-bold text-[#114A42]">
+                                      {r.isAllKids
+                                        ? `ทุกคน (${kids.length})`
+                                        : `${r.allowedKidIds.length}/${kids.length} คน`}
+                                    </td>
+                                    <td className="px-3 py-2 whitespace-nowrap">
+                                      <span
+                                        className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
+                                          r.enabled
+                                            ? 'bg-[#E6F9F2] text-[#0F4C42]'
+                                            : 'bg-[#F5ECE2] text-[#7A685E]'
+                                        }`}
+                                      >
+                                        {r.enabled ? 'เปิด' : 'ปิด'}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      <label className="rounded-xl border border-[#EADCCB] bg-[#FAF6F0] px-3.5 py-2.5 flex items-center gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={replaceCustomCommands}
+                          onChange={(e) => setReplaceCustomCommands(e.target.checked)}
+                          className="h-4 w-4 accent-[#3E2B63] cursor-pointer"
+                        />
+                        <span className="text-xs font-bold text-[#3D322C]">
+                          🧹{' '}
+                          {lang === 'th'
+                            ? 'ตั้งค่าปุ่มสร้างเองทั้งหมดให้ตรงกับไฟล์นี้เท่านั้น (ลบปุ่มสร้างเองเดิมที่ไม่อยู่ในไฟล์)'
+                            : 'Replace custom commands with this file only (remove unlisted custom buttons)'}
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="border-t border-[#EFE5D9] bg-[#FFFDF9] px-5 py-3.5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(false)}
+                className="rounded-xl border border-[#DFD2C3] bg-white hover:bg-[#FAF5EF] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-[#4E3F38] cursor-pointer"
+              >
+                {lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !importParsed ||
+                  importParsed.rows.length === 0 ||
+                  importParsed.errors.length > 0
+                }
+                onClick={handleConfirmBulkImport}
+                className="rounded-xl bg-[#3E2B63] hover:bg-[#2E1F4B] disabled:opacity-45 disabled:cursor-not-allowed text-white px-5 py-2.5 text-xs sm:text-sm font-extrabold cursor-pointer transition-colors"
+              >
+                ✅{' '}
+                {lang === 'th'
+                  ? `ยืนยันนำเข้าทั้งหมด (${importParsed?.rows.length ?? 0} ปุ่ม)`
+                  : `Confirm Bulk Import (${importParsed?.rows.length ?? 0})`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </>
