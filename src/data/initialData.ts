@@ -877,7 +877,7 @@ function makeMember(
     gender: partial.gender,
     pin: partial.pin,
     emoji: partial.emoji,
-    stars: partial.stars ?? (partial.role === 'kid' ? 50 : 0),
+    stars: partial.stars ?? 0,
     personalDriveUrl: `https://drive.google.com/drive/folders/1YtRAuT8Be-i48-aI-42QaIonW8wA94L0?usp=drive_link`,
     restrictedDocsUrl: `https://drive.google.com/drive/folders/1YtRAuT8Be-i48-aI-42QaIonW8wA94L0?usp=drive_link`,
     activeCoverStage: 1,
@@ -986,28 +986,52 @@ export const INITIAL_MEMBERS: Member[] = [
   makeMember({ id: 'tutor_1', role: 'tutor', nickname: 'ครูสอนพิเศษ 1', fullName: 'คุณครูสอนพิเศษ (ประจำ)', gender: 'F', pin: '5511', emoji: '👩‍🏫' }),
   makeMember({ id: 'tutor_2', role: 'tutor', nickname: 'ครูสอนพิเศษ 2', fullName: 'คุณครูสอนพิเศษ (ประจำ)', gender: 'M', pin: '5522', emoji: '🧑‍🏫' }),
 
-  makeMember({ id: 'j1', role: 'kid', group: 1, nickname: 'เก้า', fullName: 'เกรียงศักดิ์ ชูราษฎร์', gender: 'M', pin: '9346', emoji: '🦁', stars: 65 }),
-  makeMember({ id: 'j2', role: 'kid', group: 1, nickname: 'บาส', fullName: 'วุฒิชัย เศษศิลา', gender: 'M', pin: '4071', emoji: '🐯', stars: 55 }),
-  makeMember({ id: 'j3', role: 'kid', group: 1, nickname: 'ลีโอ', fullName: 'ธีระวิทย์ สมัคกิจ', gender: 'M', pin: '6825', emoji: '🐻', stars: 70 }),
-  makeMember({ id: 'j4', role: 'kid', group: 1, nickname: 'เพชร', fullName: 'สิริ สมคิด', gender: 'M', pin: '3590', emoji: '🐶', stars: 60 }),
-  makeMember({ id: 'j5', role: 'kid', group: 1, nickname: 'หยก', fullName: 'ศศิอร สมคิด', gender: 'F', pin: '7124', emoji: '🐰', stars: 80 }),
+  makeMember({ id: 'j1', role: 'kid', group: 1, nickname: 'เก้า', fullName: 'เกรียงศักดิ์ ชูราษฎร์', gender: 'M', pin: '9346', emoji: '🦁', stars: 0 }),
+  makeMember({ id: 'j2', role: 'kid', group: 1, nickname: 'บาส', fullName: 'วุฒิชัย เศษศิลา', gender: 'M', pin: '4071', emoji: '🐯', stars: 0 }),
+  makeMember({ id: 'j3', role: 'kid', group: 1, nickname: 'ลีโอ', fullName: 'ธีระวิทย์ สมัคกิจ', gender: 'M', pin: '6825', emoji: '🐻', stars: 0 }),
+  makeMember({ id: 'j4', role: 'kid', group: 1, nickname: 'เพชร', fullName: 'สิริ สมคิด', gender: 'M', pin: '3590', emoji: '🐶', stars: 0 }),
+  makeMember({ id: 'j5', role: 'kid', group: 1, nickname: 'หยก', fullName: 'ศศิอร สมคิด', gender: 'F', pin: '7124', emoji: '🐰', stars: 0 }),
 
-  makeMember({ id: 's3', role: 'kid', group: 2, nickname: 'กวาง', fullName: 'พรณภา แก้วสุข', gender: 'F', pin: '3674', emoji: '🦌', stars: 110 }),
-  makeMember({ id: 's4', role: 'kid', group: 2, nickname: 'แบงค์', fullName: 'นลภัทร แก้วสุข', gender: 'M', pin: '8042', emoji: '🐼', stars: 95 }),
-  makeMember({ id: 's5', role: 'kid', group: 2, nickname: 'ใบเตย', fullName: 'ปัทมา ไชยวงค์ทอน', gender: 'F', pin: '2111', emoji: '🌿', stars: 120 }),
-  makeMember({ id: 's6', role: 'kid', group: 2, nickname: 'ยิ้ม', fullName: 'น้ำฟ้า หงษ์ทอง', gender: 'F', pin: '2424', emoji: '🌻', stars: 105 }),
-  makeMember({ id: 's7', role: 'kid', group: 2, nickname: 'ฟ้า', fullName: 'กนกพร แก้วสุข', gender: 'F', pin: '2279', emoji: '🦋', stars: 90 }),
-  makeMember({ id: 's8', role: 'kid', group: 2, nickname: 'แตงโม', fullName: 'กานต์ธิดา สมัคกิจ', gender: 'F', pin: '2703', emoji: '🍉', stars: 100 }),
-  makeMember({ id: 's9', role: 'kid', group: 2, nickname: 'แน็ก', fullName: 'กันตพงษ์ ชูชาติ', gender: 'M', pin: '2855', emoji: '🦊', stars: 85 }),
-  makeMember({ id: 's10', role: 'kid', group: 2, nickname: 'ฟา', fullName: 'ยุพา หิรัญ', gender: 'F', pin: '0311', emoji: '🐱', stars: 115 }),
+  makeMember({ id: 's3', role: 'kid', group: 2, nickname: 'กวาง', fullName: 'พรณภา แก้วสุข', gender: 'F', pin: '3674', emoji: '🦌', stars: 0 }),
+  makeMember({ id: 's4', role: 'kid', group: 2, nickname: 'แบงค์', fullName: 'นลภัทร แก้วสุข', gender: 'M', pin: '8042', emoji: '🐼', stars: 0 }),
+  makeMember({ id: 's5', role: 'kid', group: 2, nickname: 'ใบเตย', fullName: 'ปัทมา ไชยวงค์ทอน', gender: 'F', pin: '2111', emoji: '🌿', stars: 0 }),
+  makeMember({ id: 's6', role: 'kid', group: 2, nickname: 'ยิ้ม', fullName: 'น้ำฟ้า หงษ์ทอง', gender: 'F', pin: '2424', emoji: '🌻', stars: 0 }),
+  makeMember({ id: 's7', role: 'kid', group: 2, nickname: 'ฟ้า', fullName: 'กนกพร แก้วสุข', gender: 'F', pin: '2279', emoji: '🦋', stars: 0 }),
+  makeMember({ id: 's8', role: 'kid', group: 2, nickname: 'แตงโม', fullName: 'กานต์ธิดา สมัคกิจ', gender: 'F', pin: '2703', emoji: '🍉', stars: 0 }),
+  makeMember({ id: 's9', role: 'kid', group: 2, nickname: 'แน็ก', fullName: 'กันตพงษ์ ชูชาติ', gender: 'M', pin: '2855', emoji: '🦊', stars: 0 }),
+  makeMember({ id: 's10', role: 'kid', group: 2, nickname: 'ฟา', fullName: 'ยุพา หิรัญ', gender: 'F', pin: '0311', emoji: '🐱', stars: 0 }),
 
-  makeMember({ id: 's1', role: 'kid', group: 3, nickname: 'เสือ', fullName: 'ฉลาม โพธิ์หล้า', gender: 'M', pin: '1012', emoji: '🦈', stars: 150 }),
-  makeMember({ id: 's2', role: 'kid', group: 3, nickname: 'โบว์', fullName: 'ลภัสพร สีลาน', gender: 'F', pin: '0909', emoji: '🎀', stars: 165 }),
+  makeMember({ id: 's1', role: 'kid', group: 3, nickname: 'เสือ', fullName: 'ฉลาม โพธิ์หล้า', gender: 'M', pin: '1012', emoji: '🦈', stars: 0 }),
+  makeMember({ id: 's2', role: 'kid', group: 3, nickname: 'โบว์', fullName: 'ลภัสพร สีลาน', gender: 'F', pin: '0909', emoji: '🎀', stars: 0 }),
 ];
 
 export const INITIAL_ANNOUNCEMENTS: Announcement[] = [];
 
-export const INITIAL_POLLS: SecretPoll[] = [];
+export const URGENT_FREEDAY_POLL_ID = 'poll_urgent_freeday_sunday_rules_v1';
+
+export function createUrgentFreedayPoll(): SecretPoll {
+  return {
+    id: URGENT_FREEDAY_POLL_ID,
+    question: '🚨 โหวตด่วน: เลือกวันฟรีเดย์ (Free Day)',
+    isUrgent: true,
+    agreementRules:
+      '📜 บทลงโทษ & ข้อตกลงยินยอมรับผล:\n' +
+      '1. ยินยอมรับผลโหวตตามเสียงส่วนใหญ่\n' +
+      '2. ถ้าไม่ออกมาทำการบ้าน → ให้ยึดฟรีเดย์วันเสาร์\n' +
+      '3. ทุกคนต้องตั้งนาฬิกาปลุก ตื่นด้วยตนเองในวันอาทิตย์ ไม่เกิน 08:30 น.\n' +
+      '4. ใครที่มีเวรเช้า จะต้องรักษาวินัย รีบอาบน้ำแล้วไปทำเวรห้องครัว ไม่เกินเวลา 09:15 น.',
+    options: [
+      { id: 'opt_urgent_freeday_fri', label: 'ช่องที่ 1: ฟรีเดย์วันศุกร์', votes: 0 },
+      { id: 'opt_urgent_freeday_sat', label: 'ช่องที่ 2: ฟรีเดย์วันเสาร์', votes: 0 },
+    ],
+    votedKidIds: [],
+    closed: false,
+    authorName: 'พี่กิ๊ก (Creator)',
+    createdAt: '2026-11-28T06:27:00.000Z',
+  };
+}
+
+export const INITIAL_POLLS: SecretPoll[] = [createUrgentFreedayPoll()];
 
 export const INITIAL_TRIPS: OutingTrip[] = [];
 
@@ -1042,6 +1066,7 @@ export const INITIAL_APP_STATE: AppState = {
     syncWebhookUrl: "https://script.google.com/macros/s/AKfycbyJlezdsfcbIEFa1YJeT24F35Kuwj78-21q2zPma9IdQTrlx-N6322vwIpNOXoIfTFrBw/exec", 
     returnHomeDriveUrl: RETURN_HOME_DRIVE_URL,
     creatorPins: ['9292', '1629'],
+    allowedEmails: ['barnhem.tscf@gmail.com'],
     isPublicHolidayToday: false,
     simulatedTimeIso: null,
     tutorMaxStarsPerKidPerDay: 10,
@@ -1055,6 +1080,7 @@ export const INITIAL_APP_STATE: AppState = {
     useOwnStorageOnly: false,
     enableCoinsAndPiggyBank: false,
     showHomeAnnouncementBox: true,
+    enableSelfieCheckIn0008: false,
     ...buildBarnhemDesignedCommandsPreset(INITIAL_MEMBERS),
   },
   lastSyncedAt: null,

@@ -95,7 +95,7 @@ export function evaluateKidStepReminders(
   const SCHOOL_MORNING_CEILING = 8 * 60; // 08:00 น. เพดานเวลาสายวันไปโรงเรียน
   const PHONE_RETURN_CEILING = 23 * 60; // 23:00 น. เพดานคืนโทรศัพท์หลัง 22:45
 
-  const isFridayFreeDay = day === 5;
+  const isSaturdayFreeDay = day === 6;
   const weekendPreset = getEffectiveWeekendLatePenaltyPreset(settings);
   const satVotedResolution = resolveSaturdayLatePenaltyFromPolls(kid, polls, settings);
   const satOlderPenaltyTh =
@@ -118,7 +118,7 @@ export function evaluateKidStepReminders(
   const canEveningPhone = kidHasPhone && canKidUseCommand('evening_uniform_phone', kid, settings, now);
   const canHwPerm = kidHasPhone && canKidUseCommand('night_homework_permission', kid, settings, now);
   const canReturnPhone =
-    !isFridayFreeDay && kidHasPhone && canKidUseCommand('night_return_phone', kid, settings, now);
+    !isSaturdayFreeDay && kidHasPhone && canKidUseCommand('night_return_phone', kid, settings, now);
 
   // --- 1. Determine completion status of the 3 core daily shifts ---
   const morningDone =
@@ -127,14 +127,14 @@ export function evaluateKidStepReminders(
       : Boolean(kid.daily.vanOrMorningChecked);
 
   const afternoonDone =
-    isFridayFreeDay
+    isSaturdayFreeDay
       ? Boolean(kid.daily.returnedHomeChecked)
       : kid.group === 1
       ? Boolean(kid.daily.returnedHomeChecked && kid.daily.extraStudyChecked && kid.daily.choresChecked)
       : Boolean(kid.daily.returnedHomeChecked);
 
   const nightDone =
-    isFridayFreeDay
+    isSaturdayFreeDay
       ? canEveningPhone
         ? Boolean(kid.daily.eveningPhoneUnlocked)
         : true
@@ -444,30 +444,30 @@ export function evaluateKidStepReminders(
   }
 
   // === SHIFT 2: AFTERNOON / RETURN HOME ===
-  if (isFridayFreeDay) {
+  if (isSaturdayFreeDay) {
     if (!kid.daily.returnedHomeChecked) {
-      const deadline = 18 * 60;
+      const deadline = 14 * 60;
       const delta = mins - deadline;
       pendingSteps.push({
-        id: 'fri_home_store_phone',
+        id: 'sat_home_store_phone',
         shift: 'shift_afternoon',
         targetModal: 'shift_afternoon',
         urgent: delta > 0,
-        approachingDeadline: mins >= 15 * 60 && delta <= 0,
+        approachingDeadline: mins >= 13 * 60 + 30 && delta <= 0,
         deadlineMinutes: deadline,
         minutesDelta: delta,
-        titleTh: 'วันศุกร์ Free Day: กลับบ้านและเก็บโทรศัพท์มือถือ (15:00–18:00 น.)',
-        titleEn: 'Friday Free Day: Return Home & Store Phone (15:00–18:00)',
+        titleTh: 'วันเสาร์ Free Day: เก็บมือถือบ่ายวันหยุด (13:45–14:00 น.)',
+        titleEn: 'Saturday Free Day: Store Phone (13:45–14:00)',
         instructionTh:
           delta <= 0
-            ? `🎈 วันศุกร์ Free Day วันนี้สั่งเซเว่นได้นะคะ! กลับถึงบ้านแล้วกด "กลับบ้านและเก็บโทรศัพท์มือถือ" ช่วง 15:00–18:00 น. (อีก ${Math.max(0, -delta)} นาที)`
-            : '🎈 วันศุกร์ Free Day: รีบกดเช็คอินกลับบ้านและเก็บโทรศัพท์มือถือเลยนะคะ (สั่งเซเว่นได้ด้วยนะ!)',
+            ? `🎈 วันเสาร์ Free Day วันนี้สั่งเซเว่นได้นะคะ! นำมือถือมาเก็บช่วง 13:45–14:00 น. (อีก ${Math.max(0, -delta)} นาที)`
+            : '🎈 วันเสาร์ Free Day: รีบกดเช็คอินเก็บมือถือบ่ายวันหยุดเลยนะคะ (สั่งเซเว่นได้ด้วยนะ!)',
         instructionEn:
           delta <= 0
-            ? `🎈 Friday Free Day (7-Eleven orders available!): Check in Return Home & Store Phone 15:00–18:00 (${Math.max(0, -delta)} min left).`
-            : '🎈 Friday Free Day: Check in Return Home & Store Phone now!',
-        ctaTh: '🏡 ไปเช็คอินกลับบ้าน & เก็บมือถือ',
-        ctaEn: '🏡 Return Home & Store Phone',
+            ? `🎈 Saturday Free Day (7-Eleven orders available!): Store Phone 13:45–14:00 (${Math.max(0, -delta)} min left).`
+            : '🎈 Saturday Free Day: Store phone check-in now!',
+        ctaTh: '📱 ไปเช็คอินเก็บมือถือ',
+        ctaEn: '📱 Store Phone Check-In',
       });
     }
   } else if (kid.group === 1) {
@@ -600,23 +600,23 @@ export function evaluateKidStepReminders(
   }
 
   // === SHIFT 3: NIGHT / HOMEWORK & BEDTIME ===
-  if (isFridayFreeDay) {
+  if (isSaturdayFreeDay) {
     if (canEveningPhone && !kid.daily.eveningPhoneUnlocked) {
-      const pickupEnd = 22 * 60 + 45;
+      const pickupEnd = 20 * 60;
       pendingSteps.push({
-        id: 'fri_phone_pickup',
+        id: 'sat_phone_pickup',
         shift: 'shift_night',
         targetModal: 'shift_night',
         urgent: false,
         approachingDeadline: mins >= 18 * 60 + 15 && mins <= pickupEnd,
         deadlineMinutes: pickupEnd,
         minutesDelta: mins - pickupEnd,
-        titleTh: 'คืนวันศุกร์ Free Day: มารับโทรศัพท์มือถือ (18:15–22:45 น.)',
-        titleEn: 'Friday Free Day: Pick Up Phone (18:15–22:45)',
+        titleTh: 'คืนวันเสาร์ Free Day: ทำภารกิจเสร็จ / รับมือถือ (18:15–20:00 น.)',
+        titleEn: 'Saturday Free Day: Pick Up Phone (18:15–20:00)',
         instructionTh:
-          '🎈 คืนวันศุกร์ไม่ต้องเก็บมือถือค่ะ! มารับมือถือได้เวลา 18:15–22:45 น. · วันเสาร์เปิดตื่น 08:15–08:35 น. (อนุโลมได้ไม่เกิน 1 นาที / ถึง 08:36 น.) กดชื่อตัวเองได้เลย ไม่ต้องใส่รหัส · ห้ามกดชื่อแทนเพื่อนเด็ดขาด\nทุกคนที่มีโทรศัพท์จะต้องตั้งปลุกก่อนเวลาเผื่อเดินมาเช็คอินด้วยนะเด็กๆ',
+          '🎈 คืนวันเสาร์ไม่ต้องเก็บมือถือค่ะ! มารับมือถือได้เวลา 18:15–20:00 น. · วันอาทิตย์เปิดตื่น: เด็กโต 08:15–08:31 น. / เด็กเล็ก 08:35–08:40 น.\nเด็กโตทุกคนที่มีโทรศัพท์จะต้องตั้งนาฬิกาปลุกด้วยตนเองเพื่อตื่นมาเช็คอินด้วยนะเด็กๆ',
         instructionEn:
-          '🎈 Friday Free Day: No phone collection tonight! Pick up phone 18:15–22:45 · Saturday check-in opens 08:15–08:35 (1-min grace to 08:36), tap your own name directly without PIN (never tap for a friend).\nEveryone with a phone must set an alarm ahead of time to walk over and check in!',
+          '🎈 Saturday Free Day: No phone collection tonight! Pick up phone 18:15–20:00 · Sunday check-in: Older 08:15–08:31 / Younger 08:35–08:40.\nOlder kids with phones must set an alarm themselves to wake up and check in!',
         ctaTh: '📱 ไปรับโทรศัพท์มือถือ',
         ctaEn: '📱 Pick Up Phone',
       });
@@ -925,13 +925,13 @@ export function evaluateKidStepReminders(
     },
     {
       key: 'shift_night',
-      emoji: isFridayFreeDay ? '🎈' : '🌙',
-      labelTh: isFridayFreeDay ? '3. กะค่ำ Free Day (รับมือถือ 18:15–22:45)' : '3. กะค่ำ (การบ้าน & เข้านอน)',
-      labelEn: isFridayFreeDay ? '3. Friday Free Day (18:15–22:45)' : '3. Night / Homework',
+      emoji: isSaturdayFreeDay ? '🎈' : '🌙',
+      labelTh: isSaturdayFreeDay ? '3. กะค่ำ Free Day (รับมือถือ 18:15–20:00)' : '3. กะค่ำ (การบ้าน & เข้านอน)',
+      labelEn: isSaturdayFreeDay ? '3. Saturday Free Day (18:15–20:00)' : '3. Night / Homework',
       done: nightDone,
       isCurrent: nextStep?.shift === 'shift_night',
       isOverdue: !nightDone && !isSickToday && pendingSteps.some((s) => s.shift === 'shift_night' && s.urgent),
-      summaryTh: nightDone ? 'ครบเรียบร้อย' : isFridayFreeDay ? 'รอมารับมือถือ' : 'รอทำภารกิจค่ำ',
+      summaryTh: nightDone ? 'ครบเรียบร้อย' : isSaturdayFreeDay ? 'รอมารับมือถือ' : 'รอทำภารกิจค่ำ',
       summaryEn: nightDone ? 'Completed' : 'Pending',
     },
   ];

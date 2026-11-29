@@ -202,7 +202,7 @@ function createDefaultDraft(
       : isHoliday
       ? 'คำสั่งเช็คชื่อเฉพาะวันหยุด (เสาร์–อาทิตย์ / นักขัตฤกษ์)'
       : isFriday
-      ? 'คำสั่งเช็คชื่อเฉพาะวันศุกร์ Free Day'
+      ? 'คำสั่งเช็คชื่อเฉพาะวันเสาร์ Free Day'
       : '',
     daySchedule: defaultSchedule,
     startHHMM: isPenalty ? '00:00' : isHoliday ? '08:15' : '08:00',
@@ -416,11 +416,11 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
   }, [settings]);
 
   const fridayPreviewMap = useMemo(() => {
-    const sampleFri = new Date(2026, 10, 27, 16, 0, 0); // Friday
+    const sampleSatFreeDay = new Date(2026, 10, 28, 16, 0, 0); // Saturday Free Day
     const list = getEffectiveHomeQuickActions(
       { ...settings, isPublicHolidayToday: false },
       false,
-      sampleFri
+      sampleSatFreeDay
     );
     return new Map(list.map((a) => [a.id, a]));
   }, [settings]);
@@ -688,12 +688,12 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
       icon: '🧹',
       title:
         lang === 'th'
-          ? 'ล้างคำสั่งเสาร์–อาทิตย์ใหม่ (คงวันศุกร์)?'
-          : 'Reset Saturday–Sunday Commands (Keep Friday)?',
+          ? 'ล้างคำสั่งวันหยุด เสาร์–อาทิตย์ใหม่?'
+          : 'Reset Weekend Commands?',
       message:
         lang === 'th'
-          ? 'ล้างค่าทับซ้อนและสิทธิ์เฉพาะกิจของคำสั่งเสาร์–อาทิตย์ (เช็คอินตื่นเช้า · กลับบ้าน & เก็บมือถือ · รับมือถือรอบเย็น) พร้อมลบคำสั่งสร้างเองที่เกี่ยวกับเสาร์–อาทิตย์ เพื่อให้ขึ้นรายชื่อน้องทุกคนกดเช็คอินได้ตามปกติ โดยไม่กระทบวันศุกร์ค่ะ'
-          : 'Clears stale overrides & kid restrictions for Saturday/Sunday check-ins and removes weekend-only custom shortcuts while keeping Friday intact.',
+          ? 'ล้างค่าทับซ้อนและสิทธิ์เฉพาะกิจของคำสั่งวันหยุด เสาร์–อาทิตย์ (เช็คอินตื่นเช้า · กลับบ้าน & เก็บมือถือ · รับมือถือรอบเย็น) พร้อมลบคำสั่งสร้างเองที่เกี่ยวกับเสาร์–อาทิตย์ เพื่อให้ขึ้นรายชื่อน้องทุกคนกดเช็คอินได้ตามปกติ โดยไม่กระทบวันจันทร์–ศุกร์ค่ะ'
+          : 'Clears stale overrides & kid restrictions for Saturday/Sunday check-ins and removes weekend-only custom shortcuts while keeping weekday commands intact.',
       tone: 'mint',
       confirmLabel: lang === 'th' ? '🧹 ยืนยันล้างคำสั่งเสาร์–อาทิตย์' : '🧹 Reset Weekend',
       onConfirm: () => {
@@ -744,8 +744,8 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
               : 'Weekend Commands Reset!',
           message:
             lang === 'th'
-              ? 'คำสั่งเช็คอินวันเสาร์และวันอาทิตย์เปิดรายชื่อน้องทุกคนสำหรับกดเช็คอินเรียบร้อยแล้วค่ะ (วันศุกร์ยังคงเดิม)'
-              : 'Saturday and Sunday commands are reset with all kids visible for check-in (Friday untouched).',
+              ? 'คำสั่งเช็คอินวันเสาร์และวันอาทิตย์เปิดรายชื่อน้องทุกคนสำหรับกดเช็คอินเรียบร้อยแล้วค่ะ (วันจันทร์–ศุกร์ยังคงเดิม)'
+              : 'Saturday and Sunday commands are reset with all kids visible for check-in (weekdays untouched).',
           tone: 'mint',
         });
       },
@@ -1152,7 +1152,7 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
           </div>
         </div>
 
-        {/* Zone Switcher Tabs (แยกโซนวันไปโรงเรียน / วันศุกร์ Free Day / วันหยุด) */}
+        {/* Zone Switcher Tabs (แยกโซนวันไปโรงเรียน / วันเสาร์ Free Day / วันหยุด) */}
         <div className="flex flex-wrap items-center gap-2 border-b border-[#EFE5D9] pb-3">
           {(
             [
@@ -1173,8 +1173,8 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
               {
                 id: 'friday' as const,
                 icon: '🎈',
-                labelTh: `วันศุกร์ Free Day (${zoneCounts.friday})`,
-                labelEn: `Friday Free Day (${zoneCounts.friday})`,
+                labelTh: `วันเสาร์ Free Day (${zoneCounts.friday})`,
+                labelEn: `Saturday Free Day (${zoneCounts.friday})`,
                 activeCls: 'border-[#8E1B4C] bg-[#FFF0F6] text-[#8E1B4C]',
               },
               {
@@ -1432,16 +1432,16 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
                     cls: 'border-[#F4C2D7] bg-[#FFF5FA] text-[#8E1B4C]',
                     title:
                       lang === 'th'
-                        ? '🎈 โซนวันศุกร์ Free Day'
-                        : '🎈 Friday Free Day Zone',
+                        ? '🎈 โซนวันเสาร์ Free Day'
+                        : '🎈 Saturday Free Day Zone',
                     desc:
                       lang === 'th'
-                        ? 'วันศุกร์ปรับกลับบ้าน & เก็บมือถือ 15:00–18:00 น. · มารับมือถือ 18:15–22:45 น. (คืนวันศุกร์ไม่ต้องเก็บมือถือ)'
-                        : 'Friday adjusts Return Home (15:00–18:00) and Evening Phone Pickup (18:15–22:45).',
+                        ? 'วันเสาร์เก็บมือถือบ่าย 13:45–14:00 น. · รับมือถือ 18:15–20:00 น. (คืนวันเสาร์ไม่ต้องเก็บมือถือ)'
+                        : 'Saturday stores phone 13:45–14:00 and picks up 18:15–20:00 (keep phone overnight).',
                     addLabel:
                       lang === 'th'
-                        ? '+ เพิ่มปุ่มเฉพาะวันศุกร์ Free Day'
-                        : '+ Add Friday Button',
+                        ? '+ เพิ่มปุ่มเฉพาะวันเสาร์ Free Day'
+                        : '+ Add Saturday Free Day Button',
                   }
                 : {
                     cls: 'border-[#EED08B] bg-[#FFF9EB] text-[#7A5411]',
@@ -1536,15 +1536,15 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
             {
               key: 'friday',
               scopeToCreate: 'friday_freeday',
-              titleTh: `🎈 โซนวันศุกร์ Free Day (${zoneGrouped.friday.length})`,
-              titleEn: `🎈 Friday Free Day Zone (${zoneGrouped.friday.length})`,
+              titleTh: `🎈 โซนวันเสาร์ Free Day (${zoneGrouped.friday.length})`,
+              titleEn: `🎈 Saturday Free Day Zone (${zoneGrouped.friday.length})`,
               subtitleTh:
-                'วันศุกร์สลับกลับบ้าน & เก็บมือถือ 15:00–18:00 น. · มารับมือถือ 18:15–22:45 น. อัตโนมัติ',
-              subtitleEn: 'Friday Free Day special buttons & schedule.',
+                'วันเสาร์เก็บมือถือบ่าย 13:45–14:00 น. · รับมือถือ 18:15–20:00 น. (คืนวันเสาร์ไม่ต้องเก็บมือถือ)',
+              subtitleEn: 'Saturday Free Day special buttons & schedule.',
               containerCls: 'border-[#F4C2D7] bg-[#FFF7FB]',
               headerCls: 'text-[#8E1B4C]',
-              addBtnLabelTh: '+ เพิ่มปุ่มวันศุกร์',
-              addBtnLabelEn: '+ Add Friday Button',
+              addBtnLabelTh: '+ เพิ่มปุ่มวันเสาร์ Free Day',
+              addBtnLabelEn: '+ Add Saturday Free Day Button',
               items: zoneGrouped.friday,
             },
             {
@@ -1818,8 +1818,8 @@ export const LoginCommandsSettingsCard: React.FC<LoginCommandsSettingsCardProps>
                       {
                         scope: 'friday_freeday' as const,
                         icon: '🎈',
-                        th: 'วันศุกร์ Free Day',
-                        en: 'Friday Free Day',
+                        th: 'วันเสาร์ Free Day',
+                        en: 'Saturday Free Day',
                         activeCls: 'border-[#8E1B4C] bg-[#FFF0F6] text-[#8E1B4C]',
                       },
                       {

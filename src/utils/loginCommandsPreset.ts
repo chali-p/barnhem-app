@@ -222,7 +222,7 @@ export function buildBarnhemDesignedCommandsPreset(
       enabled: true,
       hidden: false,
     },
-    // 12. ขออนุญาตทำการบ้าน
+    // 12. ขออนุญาตทำการบ้าน (จ, อ, พ, พฤ, ศ, อา, นักขัตฤกษ์ — เว้นวันเสาร์ Free Day)
     night_homework_permission: {
       emoji: '📝',
       titleTh: 'ขออนุญาตทำการบ้าน',
@@ -239,19 +239,19 @@ export function buildBarnhemDesignedCommandsPreset(
       commandType: 'routine',
       daySchedule: {
         scope: 'custom_days',
-        daysOfWeek: [0, 1, 2, 3, 4, 6],
+        daysOfWeek: [0, 1, 2, 3, 4, 5],
         includePublicHoliday: true,
       },
       enabled: true,
       hidden: false,
     },
-    // 13. คืนมือถือหลังทำการบ้าน
+    // 13. คืนมือถือหลังทำการบ้าน (จ, อ, พ, พฤ, ศ, อา, นักขัตฤกษ์ — เว้นวันเสาร์ Free Day)
     night_return_phone: {
       emoji: '🌙',
       titleTh: 'คืนมือถือหลังทำการบ้าน',
       titleEn: 'Return Phone After Homework',
       descriptionTh:
-        'ระบบคำนวณเส้นตายอัตโนมัติ (ไม่ได้ขอทำการบ้านคืน 21:00 น. / ขอทำการบ้านไว้คืน 22:45 น.)',
+        'ส่งคืนมือถือเข้าตู้พี่เลี้ยง (ระบบคำนวณเวลาอัตโนมัติ: ไม่ขอทำการบ้านคืนถึง 21:00 น. / ขอทำการบ้านแล้วคืนถึง 22:45 น.)',
       descriptionEn:
         'Auto deadline: 21:00 without homework permission, 22:45 with homework permission.',
       startMins: 20 * 60 + 46,
@@ -260,11 +260,11 @@ export function buildBarnhemDesignedCommandsPreset(
       earlyGraceMins: 0,
       rewardStars: 10,
       penaltyPreset: 'deduct_free_day',
-      penaltyNote: 'หักสิทธิ์ Free Day วันศุกร์ 1 วัน',
+      penaltyNote: 'หักสิทธิ์ Free Day วันเสาร์ 1 วัน',
       commandType: 'routine',
       daySchedule: {
         scope: 'custom_days',
-        daysOfWeek: [0, 1, 2, 3, 4, 6],
+        daysOfWeek: [0, 1, 2, 3, 4, 5],
         includePublicHoliday: true,
       },
       enabled: true,
@@ -274,31 +274,27 @@ export function buildBarnhemDesignedCommandsPreset(
       noHomeworkTargetKidIds: homeworkAndPhoneKids,
       noHomeworkDeadlineMins: 21 * 60,
       noHomeworkPenaltyPreset: 'deduct_free_day',
-      noHomeworkPenaltyNote: 'หักสิทธิ์ Free Day วันศุกร์ 1 วัน',
+      noHomeworkPenaltyNote: 'หักสิทธิ์ Free Day วันเสาร์ 1 วัน',
       homeworkExtendedDeadlineMins: 22 * 60 + 45,
       homeworkExtendedPenaltyPreset: 'deduct_free_day',
-      homeworkExtendedPenaltyNote: 'หักสิทธิ์ Free Day วันศุกร์ 1 วัน',
+      homeworkExtendedPenaltyNote: 'หักสิทธิ์ Free Day วันเสาร์ 1 วัน',
     },
-    // 15. บทลงโทษ
+    // 15. บทลงโทษ (เปิดทุกวัน จ–อา + นักขัตฤกษ์)
     daily_penalty: {
       emoji: '⚖️',
       titleTh: 'บทลงโทษ',
       titleEn: 'Daily Penalty',
-      descriptionTh: 'พี่เลี้ยงใส่ PIN ยืนยันเพื่อบันทึกโทษทันที (หัก 30 ⭐ + หักสิทธิ์ Free Day วันศุกร์ 1 วัน)',
-      descriptionEn: 'Staff PIN confirmation to record immediate penalty (-30 ⭐ & deduct 1 Friday Free Day).',
+      descriptionTh: 'บันทึกบทลงโทษประจำวัน (พี่เลี้ยงใส่ PIN ยืนยันเพื่อบันทึกโทษทันที)',
+      descriptionEn: 'Staff PIN confirmation to record immediate penalty (-30 ⭐ & deduct 1 Saturday Free Day).',
       startMins: 0,
       deadlineMins: 23 * 60 + 59,
       endMins: 23 * 60 + 59,
       earlyGraceMins: 0,
       rewardStars: 30,
       penaltyPreset: 'deduct_free_day',
-      penaltyNote: 'หักสิทธิ์ Free Day วันศุกร์ 1 วัน (หัก 30 ดาว)',
+      penaltyNote: 'หักสิทธิ์ Free Day วันเสาร์ 1 วัน (หัก 30 ดาว)',
       commandType: 'penalty',
-      daySchedule: {
-        scope: 'custom_days',
-        daysOfWeek: [0, 1, 2, 3, 4, 6],
-        includePublicHoliday: true,
-      },
+      daySchedule: { scope: 'all_days' },
       enabled: true,
       hidden: false,
     },
@@ -311,7 +307,7 @@ export function buildBarnhemDesignedCommandsPreset(
       emoji: '🚌🚌',
       titleTh: 'ไปโรงเรียนเด็กโต',
       titleEn: 'Go to School (Older)',
-      descriptionTh: 'เช็คอินขึ้นรถตู้ / ออกไปโรงเรียนกลุ่มเด็กโต (+10 ⭐)',
+      descriptionTh: 'เช็คอินขึ้นรถตู้ / โรงเรียนเมืองถลาง (+10 ⭐)',
       descriptionEn: 'School departure check-in for older kids (+10 ⭐).',
       kind: 'custom_checkin',
       alwaysOpen: false,
@@ -321,18 +317,18 @@ export function buildBarnhemDesignedCommandsPreset(
       earlyGraceMins: 0,
       starsDelta: 10,
       penaltyPreset: 'per_minute_fine_thb',
-      penaltyNote: 'ปรับนาทีละ 5 บาท (สูงสุด 50 บาท)',
+      penaltyNote: 'ปรับนาทีละ 5 บาท (สูงสุด 50 บ.)',
       daySchedule: { scope: 'school_days' },
       enabled: true,
     },
-    // 4. เช็คอินตื่นวันเสาร์เด็กโต
+    // 4. เช็คอินตื่นวันอาทิตย์เด็กโต (หลังคืนวันเสาร์ Free Day)
     {
       id: 'cmd_sat_wake_older',
       emoji: '⏰',
-      titleTh: 'เช็คอินตื่นวันเสาร์เด็กโต',
-      titleEn: 'Saturday Wake-Up (Older)',
-      descriptionTh: 'เช็คอินตื่นเช้าวันเสาร์กลุ่มเด็กโต (เปิด 08:15–08:31 น. รับ +20 ⭐)',
-      descriptionEn: 'Saturday morning wake-up check-in for older kids (+20 ⭐).',
+      titleTh: 'เช็คอินตื่นวันอาทิตย์เด็กโต',
+      titleEn: 'Sunday Wake-Up (Older)',
+      descriptionTh: 'เด็กโตจะต้องตั้งนาฬิกาปลุกด้วยตนเองเพื่อตื่นมาเช็คอิน',
+      descriptionEn: 'Older kids must set an alarm themselves to wake up and check in (+20 ⭐).',
       kind: 'custom_checkin',
       alwaysOpen: false,
       startMins: 8 * 60 + 15,
@@ -344,19 +340,19 @@ export function buildBarnhemDesignedCommandsPreset(
       penaltyNote: 'งดใช้มือถือ 18:15-22:45 วันเสาร์ 1 วัน',
       daySchedule: {
         scope: 'custom_days',
-        daysOfWeek: [6],
+        daysOfWeek: [0],
         includePublicHoliday: false,
       },
       enabled: true,
     },
-    // 5. อรุณสวัสวันเสาร์เด็กเล็ก
+    // 5. อรุณสวัสวันอาทิตย์เด็กเล็ก (หลังคืนวันเสาร์ Free Day)
     {
       id: 'cmd_sat_wake_younger',
       emoji: '☀️',
-      titleTh: 'อรุณสวัสวันเสาร์เด็กเล็ก',
-      titleEn: 'Saturday Good Morning (Younger)',
-      descriptionTh: 'เช็คอินตื่นเช้าวันเสาร์กลุ่มเด็กเล็ก (เปิด 08:35–08:40 น. รับ +20 ⭐)',
-      descriptionEn: 'Saturday morning check-in for younger kids (+20 ⭐).',
+      titleTh: 'อรุณสวัสวันอาทิตย์เด็กเล็ก',
+      titleEn: 'Sunday Good Morning (Younger)',
+      descriptionTh: 'เด็กโตเมื่อได้ยินเสียงพี่เลี้ยงปลุกต้องมาเช็คอินเช้า',
+      descriptionEn: 'Younger kids check in promptly when woken up by staff (+20 ⭐).',
       kind: 'custom_checkin',
       alwaysOpen: false,
       startMins: 8 * 60 + 35,
@@ -368,7 +364,7 @@ export function buildBarnhemDesignedCommandsPreset(
       penaltyNote: 'งดสั่งเซเว่น',
       daySchedule: {
         scope: 'custom_days',
-        daysOfWeek: [6],
+        daysOfWeek: [0],
         includePublicHoliday: false,
       },
       enabled: true,
@@ -399,7 +395,7 @@ export function buildBarnhemDesignedCommandsPreset(
       emoji: '🎯',
       titleTh: 'ทำภารกิจเสร็จ/รับมือถือ (รับมือถือตอนเย็นวันหยุด)',
       titleEn: 'Tasks Complete / Holiday Evening Phone',
-      descriptionTh: 'ทำภารกิจเสร็จเรียบร้อย กดรับมือถือตอนเย็นวันศุกร์–เสาร์–อาทิตย์',
+      descriptionTh: 'รับมือถือตอนเย็นวันหยุด',
       descriptionEn: 'Completed tasks and pick up phone on Friday–Sunday evenings.',
       kind: 'custom_checkin',
       alwaysOpen: false,
@@ -423,7 +419,7 @@ export function buildBarnhemDesignedCommandsPreset(
       emoji: '🌙',
       titleTh: 'คืนมือถือหลังจากฝึกงาน',
       titleEn: 'Return Phone After Internship',
-      descriptionTh: 'เช็คอินคืนมือถือหลังเลิกฝึกงาน (22:00–23:00 น. · เส้นตาย 22:45 น.)',
+      descriptionTh: 'คืนมือถือถึง 22:45',
       descriptionEn: 'Return phone check-in after internship (deadline 22:45).',
       kind: 'custom_checkin',
       alwaysOpen: false,
@@ -648,4 +644,199 @@ export function migrateHolidayAfternoonPhoneCommand(
     },
   };
 }
+
+function isOldFridaySkipDays(days?: number[]): boolean {
+  if (!Array.isArray(days) || days.length !== 6) return false;
+  const set = new Set(days);
+  return [0, 1, 2, 3, 4, 6].every((d) => set.has(d)) && !set.has(5);
+}
+
+function replaceFridayFreeDayText(val?: string): { value: string | undefined; changed: boolean } {
+  if (!val) return { value: val, changed: false };
+  let next = val
+    .replace(/Free Day วันศุกร์/g, 'Free Day วันเสาร์')
+    .replace(/ฟรีเดย์วันศุกร์/g, 'ฟรีเดย์วันเสาร์')
+    .replace(/Friday Free Day/g, 'Saturday Free Day');
+  if (next === val) return { value: val, changed: false };
+  return { value: next, changed: true };
+}
+
+export function migrateFreeDayFridayToSaturday(
+  settings: AppSettings
+): { settings: AppSettings; changed: boolean } {
+  let changed = false;
+  const prevSchedule = settings.timedCommandSchedule ?? {};
+  const nextSchedule: Record<string, TimedScheduleSlot> = { ...prevSchedule };
+
+  const saturdaySkipSchedule = {
+    scope: 'custom_days' as const,
+    daysOfWeek: [0, 1, 2, 3, 4, 5],
+    includePublicHoliday: true,
+  };
+
+  for (const key of ['night_homework_permission', 'night_return_phone'] as const) {
+    const slot = prevSchedule[key];
+    if (!slot) continue;
+    let slotChanged = false;
+    const updated: TimedScheduleSlot = { ...slot };
+
+    if (
+      slot.daySchedule?.scope === 'custom_days' &&
+      isOldFridaySkipDays(slot.daySchedule.daysOfWeek)
+    ) {
+      updated.daySchedule = saturdaySkipSchedule;
+      slotChanged = true;
+    }
+
+    const pn = replaceFridayFreeDayText(slot.penaltyNote);
+    if (pn.changed) {
+      updated.penaltyNote = pn.value;
+      slotChanged = true;
+    }
+    const nhpn = replaceFridayFreeDayText(slot.noHomeworkPenaltyNote);
+    if (nhpn.changed) {
+      updated.noHomeworkPenaltyNote = nhpn.value;
+      slotChanged = true;
+    }
+    const hepn = replaceFridayFreeDayText(slot.homeworkExtendedPenaltyNote);
+    if (hepn.changed) {
+      updated.homeworkExtendedPenaltyNote = hepn.value;
+      slotChanged = true;
+    }
+
+    if (slotChanged) {
+      nextSchedule[key] = updated;
+      changed = true;
+    }
+  }
+
+  const dpSlot = prevSchedule.daily_penalty;
+  if (dpSlot) {
+    let dpChanged = false;
+    const updatedDp: TimedScheduleSlot = { ...dpSlot };
+    if (
+      dpSlot.daySchedule?.scope === 'custom_days' &&
+      isOldFridaySkipDays(dpSlot.daySchedule.daysOfWeek)
+    ) {
+      updatedDp.daySchedule = { scope: 'all_days' };
+      dpChanged = true;
+    }
+    for (const field of ['descriptionTh', 'descriptionEn', 'penaltyNote'] as const) {
+      const res = replaceFridayFreeDayText(dpSlot[field]);
+      if (res.changed) {
+        updatedDp[field] = res.value;
+        dpChanged = true;
+      }
+    }
+    if (dpChanged) {
+      nextSchedule.daily_penalty = updatedDp;
+      changed = true;
+    }
+  }
+
+  const prevCustom = Array.isArray(settings.customQuickCommands)
+    ? settings.customQuickCommands
+    : [];
+  const nextCustom = prevCustom.map((cmd) => {
+    const isOlderWake =
+      cmd.id === 'cmd_sat_wake_older' ||
+      (cmd.titleTh ?? '').trim() === 'เช็คอินตื่นวันเสาร์เด็กโต';
+    if (isOlderWake) {
+      const isOldSatDays =
+        cmd.daySchedule?.scope === 'custom_days' &&
+        Array.isArray(cmd.daySchedule.daysOfWeek) &&
+        cmd.daySchedule.daysOfWeek.length === 1 &&
+        cmd.daySchedule.daysOfWeek[0] === 6;
+      const isOldSatTitle = (cmd.titleTh ?? '').includes('วันเสาร์');
+      if (isOldSatDays || isOldSatTitle) {
+        changed = true;
+        return {
+          ...cmd,
+          titleTh: 'เช็คอินตื่นวันอาทิตย์เด็กโต',
+          titleEn: 'Sunday Wake-Up (Older)',
+          descriptionTh: 'เด็กโตจะต้องตั้งนาฬิกาปลุกด้วยตนเองเพื่อตื่นมาเช็คอิน',
+          descriptionEn:
+            'Older kids must set an alarm themselves to wake up and check in (+20 ⭐).',
+          daySchedule: {
+            scope: 'custom_days' as const,
+            daysOfWeek: [0],
+            includePublicHoliday: false,
+          },
+        };
+      }
+    }
+
+    const isYoungerWake =
+      cmd.id === 'cmd_sat_wake_younger' ||
+      (cmd.titleTh ?? '').trim() === 'อรุณสวัสวันเสาร์เด็กเล็ก';
+    if (isYoungerWake) {
+      const isOldSatDays =
+        cmd.daySchedule?.scope === 'custom_days' &&
+        Array.isArray(cmd.daySchedule.daysOfWeek) &&
+        cmd.daySchedule.daysOfWeek.length === 1 &&
+        cmd.daySchedule.daysOfWeek[0] === 6;
+      const isOldSatTitle = (cmd.titleTh ?? '').includes('วันเสาร์');
+      if (isOldSatDays || isOldSatTitle) {
+        changed = true;
+        return {
+          ...cmd,
+          titleTh: 'อรุณสวัสวันอาทิตย์เด็กเล็ก',
+          titleEn: 'Sunday Good Morning (Younger)',
+          descriptionTh: 'เด็กโตเมื่อได้ยินเสียงพี่เลี้ยงปลุกต้องมาเช็คอินเช้า',
+          descriptionEn: 'Younger kids check in promptly when woken up by staff (+20 ⭐).',
+          daySchedule: {
+            scope: 'custom_days' as const,
+            daysOfWeek: [0],
+            includePublicHoliday: false,
+          },
+        };
+      }
+    }
+
+    const pp = replaceFridayFreeDayText(cmd.penaltyPreset);
+    const pn = replaceFridayFreeDayText(cmd.penaltyNote);
+    if (pp.changed || pn.changed) {
+      changed = true;
+      return {
+        ...cmd,
+        ...(pp.changed ? { penaltyPreset: pp.value } : {}),
+        ...(pn.changed ? { penaltyNote: pn.value } : {}),
+      };
+    }
+
+    return cmd;
+  });
+
+  const prevPresets = Array.isArray(settings.customPenaltyPresets)
+    ? settings.customPenaltyPresets
+    : [];
+  const nextPresets = Array.from(
+    new Set(
+      prevPresets.map((p) =>
+        p.replace(/Free Day วันศุกร์/g, 'Free Day วันเสาร์').slice(0, 120)
+      )
+    )
+  ).slice(0, 30);
+  if (
+    prevPresets.some((p) => p.includes('Free Day วันศุกร์')) &&
+    nextPresets.join('|') !== prevPresets.join('|')
+  ) {
+    changed = true;
+  }
+
+  if (!changed) {
+    return { settings, changed: false };
+  }
+
+  return {
+    changed: true,
+    settings: {
+      ...settings,
+      timedCommandSchedule: nextSchedule,
+      customQuickCommands: nextCustom,
+      customPenaltyPresets: nextPresets,
+    },
+  };
+}
+
 

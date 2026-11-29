@@ -1,12 +1,16 @@
-import { User } from 'firebase/auth';
 import React, { useState } from 'react';
-import { signInWithGoogleCloud, signOutCloud } from '../firebase';
-import { isMasterAdminEmail, MASTER_ADMIN_EMAIL } from '../services/firestoreSync';
+import {
+  CloudUser,
+  getSupabaseConfigError,
+  signInWithGoogleCloud,
+  signOutCloud,
+} from '../supabase';
+import { isMasterAdminEmail, MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
 import { AppState, Language, ModalAlertPayload } from '../types/barnhem';
 import { buildExecutiveLineDigest } from '../utils/houseChores';
 
 interface CloudSyncBannerProps {
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   cloudSyncError?: string | null;
   isCloudAccountAuthorized?: boolean;
@@ -15,6 +19,7 @@ interface CloudSyncBannerProps {
   lang: Language;
   onForceSeedCloud: () => Promise<void>;
   onPullFromCloud?: () => Promise<void>;
+  onUpdateAllowedEmails?: (nextEmails: string[]) => void;
   onShowAlert: (payload: ModalAlertPayload) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -30,11 +35,16 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
   lang,
   onForceSeedCloud,
   onPullFromCloud,
+  onUpdateAllowedEmails,
   onShowAlert,
   collapsed = false,
   onToggleCollapse,
 }) => {
   const [authBusy, setAuthBusy] = useState(false);
+  const [newAllowedEmail, setNewAllowedEmail] = useState('');
+  const [showAllowlist, setShowAllowlist] = useState(false);
+
+  const configError = getSupabaseConfigError(lang);
 
   const copyExecutiveDigest = async () => {
     const text = buildExecutiveLineDigest(state, now, lang);
@@ -80,22 +90,10 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
     setAuthBusy(true);
     try {
       await signInWithGoogleCloud();
-      onShowAlert({
-        icon: '☁️✨',
-        title:
-          lang === 'th'
-            ? 'เชื่อมต่อซิงค์ออนไลน์สำเร็จ!'
-            : 'Cloud Real-time Sync Connected!',
-        message:
-          lang === 'th'
-            ? 'ข้อมูลระหว่างเครื่อง Kiosk แท็บเล็ต มือถือพี่เลี้ยง และคอมพิวเตอร์ผู้จัดการจะอัปเดตตรงกันแบบเรียลไทม์แล้วค่ะ'
-            : 'Real-time database sync is now active across all connected devices.',
-        tone: 'mint',
-      });
     } catch (err) {
       onShowAlert({
         icon: '⚠️',
-        title: lang === 'th' ? 'เชื่อมต่อคลาวด์ไม่สำเร็จ' : 'Cloud Sign-In Failed',
+        title: lang === 'th' ? 'เชื่อมต่อ Supabase ไม่สำเร็จ' : 'Supabase Sign-In Failed',
         message: err instanceof Error ? err.message : String(err),
         tone: 'pink',
       });
@@ -105,10 +103,20 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
   };
 
   const useOwnStorage = Boolean(state.settings.useOwnStorageOnly);
+  const allowedList = Array.from(
+    new Set([
+      MASTER_ADMIN_EMAIL.toLowerCase(),
+      ...(state.settings.allowedEmails ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean),
+    ])
+  );
   const authorizedForSync =
     isCloudAccountAuthorized !== undefined
       ? isCloudAccountAuthorized
-      : Boolean(cloudUser && isMasterAdminEmail(cloudUser.email));
+      : Boolean(
+          cloudUser &&
+            (isMasterAdminEmail(cloudUser.email) ||
+              allowedList.includes((cloudUser.email ?? '').trim().toLowerCase()))
+        );
   const lastSyncedText = state.lastSyncedAt
     ? new Date(state.lastSyncedAt).toLocaleTimeString(lang === 'th' ? 'th-TH' : 'en-US', {
         hour: '2-digit',
@@ -116,6 +124,31 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
         second: '2-digit',
       })
     : null;
+
+  const displayError = cloudSyncError || configError;
+
+  const handleAddAllowedEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newAllowedEmail.trim().toLowerCase();
+    if (!clean || !clean.includes('@')) {
+      onShowAlert({
+        icon: '⚠️',
+        title: lang === 'th' ? 'รูปแบบอีเมลไม่ถูกต้อง' : 'Invalid Email',
+        message:
+          lang === 'th'
+            ? 'กรุณากรอกอีเมล Google ที่ถูกต้อง เช่น staff@gmail.com ค่ะ'
+            : 'Please enter a valid Google email address.',
+        tone: 'pink',
+      });
+      return;
+    }
+    if (allowedList.includes(clean)) {
+      setNewAllowedEmail('');
+      return;
+    }
+    onUpdateAllowedEmails?.([...allowedList, clean]);
+    setNewAllowedEmail('');
+  };
 
   return (
     <div className="no-print rounded-[28px] border-2 border-[#DCEEF8] bg-[#FFFDF9] p-4 space-y-3 pastel-shadow">
@@ -125,7 +158,7 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
             className={`h-11 w-11 shrink-0 rounded-2xl flex items-center justify-center text-xl ${
               useOwnStorage
                 ? 'bg-[#E8FAF6]'
-                : cloudSyncError || (cloudUser && !authorizedForSync)
+                : displayError || (cloudUser && !authorizedForSync)
                 ? 'bg-[#FFE8ED]'
                 : cloudUser
                 ? 'bg-[#D4F0F0]'
@@ -134,7 +167,7 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
           >
             {useOwnStorage
               ? '💾'
-              : cloudSyncError || (cloudUser && !authorizedForSync)
+              : displayError || (cloudUser && !authorizedForSync)
               ? '⚠️'
               : cloudUser
               ? '☁️'
@@ -148,15 +181,15 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                   : 'Own Organization Storage Mode (0 KB Central Cloud)'
                 : cloudUser && !authorizedForSync
                 ? lang === 'th'
-                  ? `ล็อกอินด้วย ${cloudUser.email} (บัญชีนี้ยังไม่ได้ซิงค์บ้านหลัก)`
-                  : `Signed in as ${cloudUser.email} (Not syncing main house)`
+                  ? `ล็อกอินด้วย ${cloudUser.email} (อีเมลนี้ยังไม่อยู่ในสิทธิ์ allowed_emails)`
+                  : `Signed in as ${cloudUser.email} (Not in allowed_emails)`
                 : cloudUser
                 ? lang === 'th'
-                  ? `ซิงค์ออนไลน์เรียลไทม์ทำงานอยู่ (${cloudUser.email})`
-                  : `Live Cloud Sync Active (${cloudUser.email})`
+                  ? `เชื่อมต่อฐานข้อมูล Supabase เรียลไทม์แล้ว (${cloudUser.email})`
+                  : `Supabase Live Database Connected (${cloudUser.email})`
                 : lang === 'th'
-                ? 'โหมดเก็บข้อมูลในเครื่อง (กดเชื่อมต่อ Google เพื่อซิงค์ข้ามหลายเครื่อง)'
-                : 'Local Device Storage (Sign in with Google for Multi-Device Real-Time Sync)'}
+                ? 'ยังไม่ได้เชื่อมต่อฐานข้อมูล Supabase (กดเชื่อมต่อ Google เพื่อซิงค์จริง)'
+                : 'Not Connected to Supabase (Sign in with Google to Sync Live Database)'}
             </div>
             <div className="text-xs text-[#6E5C52]">
               {useOwnStorage
@@ -169,19 +202,19 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                   : 'Stored 100% locally (add your Google Sheet URL above for external backup)'
                 : cloudUser && !authorizedForSync
                 ? lang === 'th'
-                  ? `การซิงค์ระหว่างแท็บเล็ตและคอมพิวเตอร์ของบ้านหลัก ต้องล็อกอินด้วยบัญชี ${MASTER_ADMIN_EMAIL} ทั้ง 2 เครื่องค่ะ`
-                  : `Main house multi-device sync requires signing in with ${MASTER_ADMIN_EMAIL} on both devices.`
+                  ? `กรุณาล็อกอินครั้งแรกด้วยบัญชี ${MASTER_ADMIN_EMAIL} หรือให้ผู้ดูแลเพิ่มอีเมลนี้ในรายการ allowed_emails ค่ะ`
+                  : `Sign in with ${MASTER_ADMIN_EMAIL} first, or have an admin add this email to allowed_emails.`
                 : cloudSyncing
                 ? lang === 'th'
-                  ? 'กำลังอัปเดตข้อมูลกับฐานข้อมูลคลาวด์...'
-                  : 'Syncing with cloud database...'
+                  ? 'กำลังดึงและบันทึกข้อมูลกับฐานข้อมูล Supabase...'
+                  : 'Syncing with Supabase database...'
                 : cloudUser
                 ? lang === 'th'
-                  ? `ซิงค์ข้ามเครื่องแบบเรียลไทม์${lastSyncedText ? ` · อัปเดตล่าสุด ${lastSyncedText}` : ''}`
-                  : `Real-time multi-device sync${lastSyncedText ? ` · Last synced ${lastSyncedText}` : ''}`
+                  ? `ซิงค์ข้อมูล Supabase แบบเรียลไทม์${lastSyncedText ? ` · อัปเดตล่าสุด ${lastSyncedText}` : ''}`
+                  : `Real-time Supabase sync${lastSyncedText ? ` · Last synced ${lastSyncedText}` : ''}`
                 : lang === 'th'
-                ? `แนะนำให้ล็อกอิน Google บัญชี ${MASTER_ADMIN_EMAIL} ทั้งบนแท็บเล็ตและคอมพิวเตอร์เพื่อให้ข้อมูลเด้งตรงกัน`
-                : `Sign in with ${MASTER_ADMIN_EMAIL} on both tablets and PCs for live cross-device sync`}
+                ? `แนะนำให้ล็อกอิน Google บัญชี ${MASTER_ADMIN_EMAIL} ก่อนเป็นเครื่องแรกเพื่อสร้างข้อมูลเริ่มต้นใน Supabase ค่ะ`
+                : `Sign in with ${MASTER_ADMIN_EMAIL} first to initialize rows in Supabase.`}
             </div>
           </div>
         </div>
@@ -200,7 +233,7 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
               {!cloudUser ? (
                 <button
                   type="button"
-                  disabled={authBusy}
+                  disabled={authBusy || Boolean(configError)}
                   onClick={() => void handleGoogleLogin()}
                   className="min-h-[42px] rounded-2xl bg-[#3D322C] hover:bg-[#2B221D] text-white px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
                 >
@@ -209,8 +242,8 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                       ? 'กำลังเชื่อมต่อ...'
                       : 'Connecting...'
                     : lang === 'th'
-                    ? '☁️ เชื่อมต่อ Google Sync ข้ามเครื่อง'
-                    : '☁️ Connect Google Cloud Sync'}
+                    ? '☁️ เชื่อมต่อ Google (Supabase)'
+                    : '☁️ Connect Google (Supabase)'}
                 </button>
               ) : (
                 <>
@@ -221,7 +254,7 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                       onClick={() => void onPullFromCloud()}
                       className="min-h-[42px] rounded-2xl bg-[#DCEEF8] hover:bg-[#C6E2F3] px-3.5 py-2 text-xs font-bold text-[#1E445C] cursor-pointer whitespace-nowrap disabled:opacity-60"
                     >
-                      ⬇️ {lang === 'th' ? 'ดึงข้อมูลล่าสุดจากคลาวด์' : 'Pull Latest from Cloud'}
+                      ⬇️ {lang === 'th' ? 'ดึงข้อมูลล่าสุดจาก Supabase' : 'Pull from Supabase'}
                     </button>
                   )}
                   {!useOwnStorage && authorizedForSync && (
@@ -231,7 +264,16 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                       onClick={() => void onForceSeedCloud()}
                       className="min-h-[42px] rounded-2xl bg-[#D4F0F0] hover:bg-[#B8E5E1] px-3.5 py-2 text-xs font-bold text-[#214F4B] cursor-pointer whitespace-nowrap disabled:opacity-60"
                     >
-                      ⬆️ {lang === 'th' ? 'อัปโหลดข้อมูลเครื่องนี้ขึ้นคลาวด์' : 'Push Local to Cloud'}
+                      ⬆️ {lang === 'th' ? 'บันทึกข้อมูลเครื่องนี้ขึ้น Supabase' : 'Push to Supabase'}
+                    </button>
+                  )}
+                  {!useOwnStorage && authorizedForSync && onUpdateAllowedEmails && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllowlist((prev) => !prev)}
+                      className="min-h-[42px] rounded-2xl bg-[#EAE4F2] hover:bg-[#DCD2EB] px-3.5 py-2 text-xs font-bold text-[#4B3573] cursor-pointer whitespace-nowrap"
+                    >
+                      📧 {lang === 'th' ? `สิทธิ์อีเมล (${allowedList.length})` : `Allowed Emails (${allowedList.length})`}
                     </button>
                   )}
                   <button
@@ -239,7 +281,7 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                     onClick={() => void signOutCloud()}
                     className="min-h-[42px] rounded-2xl bg-[#FADADD] hover:bg-[#F3B7C0] px-3.5 py-2 text-xs font-bold text-[#7B2E3B] cursor-pointer whitespace-nowrap"
                   >
-                    {lang === 'th' ? 'ตัดการเชื่อมต่อคลาวด์' : 'Disconnect'}
+                    {lang === 'th' ? 'ออกจากระบบ Supabase' : 'Disconnect'}
                   </button>
                 </>
               )}
@@ -268,13 +310,68 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
         </div>
       </div>
 
-      {!collapsed && cloudSyncError && (
+      {!collapsed && showAllowlist && authorizedForSync && onUpdateAllowedEmails && (
+        <div className="rounded-2xl border border-[#DFD3F2] bg-[#FAF7FE] p-3.5 space-y-2.5">
+          <div className="text-xs font-bold text-[#4B3573]">
+            📧{' '}
+            {lang === 'th'
+              ? 'รายชื่ออีเมล Google ที่อนุญาตให้เข้าถึง Supabase (barnhem_settings.allowed_emails)'
+              : 'Allowed Google Emails (barnhem_settings.allowed_emails)'}
+          </div>
+          <form onSubmit={handleAddAllowedEmail} className="flex flex-wrap gap-2">
+            <input
+              type="email"
+              value={newAllowedEmail}
+              onChange={(e) => setNewAllowedEmail(e.target.value)}
+              placeholder={lang === 'th' ? 'เพิ่มอีเมล Google เช่น staff@gmail.com' : 'Add Google email...'}
+              className="flex-1 min-w-[200px] rounded-xl border border-[#D4C5EA] bg-white px-3 py-1.5 text-xs text-[#3D322C]"
+            />
+            <button
+              type="submit"
+              className="min-h-[36px] rounded-xl bg-[#4B3573] hover:bg-[#3A285B] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+            >
+              ➕ {lang === 'th' ? 'เพิ่มสิทธิ์อีเมล' : 'Add Email'}
+            </button>
+          </form>
+          <div className="flex flex-wrap gap-1.5">
+            {allowedList.map((email) => {
+              const isBootstrap = email === MASTER_ADMIN_EMAIL.toLowerCase();
+              return (
+                <div
+                  key={email}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD3F2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3D322C]"
+                >
+                  <span>{email}</span>
+                  {isBootstrap ? (
+                    <span className="text-[10px] text-[#6E5C52]">
+                      ({lang === 'th' ? 'บัญชีหลัก' : 'Owner'})
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateAllowedEmails(allowedList.filter((item) => item !== email))
+                      }
+                      aria-label={`Remove ${email}`}
+                      className="text-[#B91C1C] hover:text-[#7F1D1D] font-bold cursor-pointer px-1"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!collapsed && displayError && (
         <div className="rounded-2xl border border-[#EE9CAF] bg-[#FFE8ED] px-3.5 py-2.5 text-xs text-[#8B1D36] flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold">
-            ⚠️ {lang === 'th' ? 'พบปัญหาการซิงค์คลาวด์ชั่วคราว: ' : 'Cloud sync issue: '}
-            {cloudSyncError}
+            ⚠️ {lang === 'th' ? 'ข้อผิดพลาดฐานข้อมูล Supabase: ' : 'Supabase error: '}
+            {displayError}
           </span>
-          {onPullFromCloud && (
+          {onPullFromCloud && !configError && (
             <button
               type="button"
               onClick={() => void onPullFromCloud()}
@@ -288,4 +385,3 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
     </div>
   );
 };
-

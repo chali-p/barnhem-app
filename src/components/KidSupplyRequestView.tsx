@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { uploadImageToSupabaseStorage } from '../services/supabaseStorage';
 import {
   Language,
   Member,
@@ -360,7 +361,7 @@ export const KidSupplyRequestView: React.FC<KidSupplyRequestViewProps> = ({
     }
   };
 
-  const handleSubmitReceipt = (e: React.FormEvent) => {
+  const handleSubmitReceipt = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifiedKid) {
       onShowAlert({
@@ -417,6 +418,14 @@ export const KidSupplyRequestView: React.FC<KidSupplyRequestViewProps> = ({
         ? Math.round(parsedAmount * 100) / 100
         : undefined;
 
+    setCompressingPhoto(true);
+    const uploadRes = await uploadImageToSupabaseStorage(
+      receiptPhotoBase64,
+      'receipts',
+      `receipt_${verifiedKid.id}`
+    );
+    setCompressingPhoto(false);
+
     onSubmitSupplyRequest({
       id: `rcpt_${Date.now()}`,
       entryType: 'receipt',
@@ -428,7 +437,7 @@ export const KidSupplyRequestView: React.FC<KidSupplyRequestViewProps> = ({
       note: receiptNote.trim() || '-',
       receiptDate,
       receiptAmountThb: validAmount,
-      receiptPhotoBase64,
+      receiptPhotoBase64: uploadRes.publicUrl,
       receiptFileSizeKb: receiptCompressedKb,
       receiptOriginalSizeKb: receiptOriginalKb,
       status: 'pending',
@@ -442,6 +451,16 @@ export const KidSupplyRequestView: React.FC<KidSupplyRequestViewProps> = ({
     setReceiptOriginalKb(undefined);
     setReceiptCompressedKb(undefined);
 
+    if (!uploadRes.uploadedToStorage && uploadRes.error) {
+      onShowAlert({
+        icon: '⚠️',
+        title: lang === 'th' ? 'อัปโหลดรูปเข้า Storage ไม่สำเร็จ (สำรองในฐานข้อมูลแทน)' : 'Storage Upload Failed',
+        message: uploadRes.error,
+        tone: 'pink',
+      });
+      return;
+    }
+
     onShowAlert({
       icon: '🗂️✨',
       title: lang === 'th' ? 'หย่อนใบเสร็จเข้าแฟ้มเหลืองแล้ว!' : 'Receipt Saved to Folder!',
@@ -450,7 +469,7 @@ export const KidSupplyRequestView: React.FC<KidSupplyRequestViewProps> = ({
           ? `บันทึกใบเสร็จของน้อง${verifiedKid.nickname} (วันที่ ${formatReceiptDateTh(
               receiptDate,
               'th'
-            )}) เข้าแฟ้มเรียบร้อยค่ะ`
+            )}) เข้าแฟ้มและอัปโหลดไฟล์ขึ้น Supabase Storage เรียบร้อยค่ะ`
           : `Saved receipt from ${verifiedKid.nickname} into the yellow folder.`,
       tone: 'yellow',
     });

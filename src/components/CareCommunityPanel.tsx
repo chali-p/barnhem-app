@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { uploadImageToSupabaseStorage } from '../services/supabaseStorage';
 import {
   Announcement,
   DeedRedemption,
@@ -107,6 +108,8 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
   // Secret Poll form state
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptionsInput, setPollOptionsInput] = useState<string[]>(['', '']);
+  const [pollIsUrgent, setPollIsUrgent] = useState(false);
+  const [pollAgreementRules, setPollAgreementRules] = useState('');
   const isSaturdayPenaltyPollDraft = isSaturdayLatePenaltyPollQuestion(pollQuestion);
 
   // Trip form state
@@ -176,6 +179,8 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
     const createdPoll = sanitizeSaturdayLatePenaltyPoll({
       id: `poll_${Date.now()}`,
       question: pollQuestion.trim(),
+      ...(pollIsUrgent ? { isUrgent: true } : {}),
+      ...(pollAgreementRules.trim() ? { agreementRules: pollAgreementRules.trim() } : {}),
       options: cleaned.map((label, idx) => ({
         id: `opt_${Date.now()}_${idx}`,
         label,
@@ -189,6 +194,8 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
     onCreatePoll(createdPoll);
     setPollQuestion('');
     setPollOptionsInput(['', '']);
+    setPollIsUrgent(false);
+    setPollAgreementRules('');
     onShowAlert({
       icon: '🗳️🔒',
       title: lang === 'th' ? 'เปิดหัวข้อโหวตลับแล้ว!' : 'Secret Poll Created!',
@@ -307,12 +314,41 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
       {tab === 'polls' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form onSubmit={handlePublishPoll} className="lg:col-span-5 rounded-2xl bg-[#FFFDF9] border border-[#EBD8C3] p-4 space-y-2.5 text-sm">
-            <div className="font-bold text-[#3D322C]">
-              🗳️ {lang === 'th' ? 'สร้างหัวข้อโหวตลับ (ไม่ระบุตัวตนผู้โหวต)' : 'Create Secret-Ballot Poll'}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#3D322C]">
+                🗳️ {lang === 'th' ? 'สร้างหัวข้อโหวตลับ (ไม่ระบุตัวตนผู้โหวต)' : 'Create Secret-Ballot Poll'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPollIsUrgent(true);
+                  setPollQuestion('🚨 โหวตด่วน: เลือกวันฟรีเดย์ (Free Day)');
+                  setPollOptionsInput(['ช่องที่ 1: ฟรีเดย์วันศุกร์', 'ช่องที่ 2: ฟรีเดย์วันเสาร์']);
+                  setPollAgreementRules(
+                    '📜 บทลงโทษ & ข้อตกลงยินยอมรับผล:\n' +
+                      '1. ยินยอมรับผลโหวตตามเสียงส่วนใหญ่\n' +
+                      '2. ถ้าไม่ออกมาทำการบ้าน → ให้ยึดฟรีเดย์วันเสาร์\n' +
+                      '3. ทุกคนต้องตั้งนาฬิกาปลุก ตื่นด้วยตนเองในวันอาทิตย์ ไม่เกิน 08:30 น.\n' +
+                      '4. ใครที่มีเวรเช้า จะต้องรักษาวินัย รีบอาบน้ำแล้วไปทำเวรห้องครัว ไม่เกินเวลา 09:15 น.'
+                  );
+                }}
+                className="rounded-lg border border-[#EE9CAF] bg-[#FFF1F4] hover:bg-[#FFE4EA] px-2.5 py-1 text-[11px] font-extrabold text-[#8B1D36] cursor-pointer"
+              >
+                ⚡ {lang === 'th' ? 'เทมเพลตโหวตด่วนฟรีเดย์' : 'Urgent Free Day Preset'}
+              </button>
             </div>
             <p className="text-xs text-[#2F685E]">
-              🔒 {lang === 'th' ? 'ระบบเก็บเฉพาะยอดคะแนนรวม ไม่มีใครสามารถดูได้ว่าน้องคนไหนเลือกข้อไหน' : 'Strictly anonymous: stores aggregate option counts only.'}
+              🔒 {lang === 'th' ? 'ระบบเก็บเฉพาะยอดคะแนนรวม ไม่มีใครสามารถดูได้ว่าน้องคนไหนเลือกข้อใด' : 'Strictly anonymous: stores aggregate option counts only.'}
             </p>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#8B1D36] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pollIsUrgent}
+                onChange={(e) => setPollIsUrgent(e.target.checked)}
+                className="h-4 w-4 accent-[#DC2626]"
+              />
+              <span>🚨 {lang === 'th' ? 'ปักหมุดเป็น "โหวตด่วน" หน้าแรก' : 'Mark as Urgent Poll'}</span>
+            </label>
             <input
               type="text"
               value={pollQuestion}
@@ -345,6 +381,13 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
                 )}
               </div>
             ))}
+            <textarea
+              rows={2}
+              value={pollAgreementRules}
+              onChange={(e) => setPollAgreementRules(e.target.value)}
+              placeholder={lang === 'th' ? 'กติกา / บทลงโทษยินยอมรับผล (ถ้ามี)...' : 'Optional agreement rules / penalty...'}
+              className="w-full rounded-xl border border-[#EBD8C3] bg-white px-3 py-2 text-xs"
+            />
             {isSaturdayPenaltyPollDraft ? (
               <p className="text-[11px] font-semibold text-[#7B5D4A]">
                 {lang === 'th'
@@ -374,10 +417,24 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
             {polls.map((poll) => {
               const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
               return (
-                <div key={poll.id} className="rounded-2xl border border-[#DCEEF8] bg-white p-4 space-y-2 text-sm">
+                <div
+                  key={poll.id}
+                  className={`rounded-2xl border p-4 space-y-2 text-sm ${
+                    poll.isUrgent && !poll.closed
+                      ? 'border-[#EE9CAF] bg-[#FFF9FA]'
+                      : 'border-[#DCEEF8] bg-white'
+                  }`}
+                >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <div className="font-bold text-[#3D322C]">{poll.question}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {poll.isUrgent && (
+                          <span className="rounded-md bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                            🚨 ด่วน
+                          </span>
+                        )}
+                        <div className="font-bold text-[#3D322C]">{poll.question}</div>
+                      </div>
                       <div className="text-[11px] text-[#7B695F] tabular-nums">
                         {lang === 'th' ? `ผู้ร่วมโหวตทั้งหมด ${poll.votedKidIds.length} คน · ปิดรับ: ${poll.closed ? 'ปิดแล้ว' : 'เปิดอยู่'}` : `${poll.votedKidIds.length} voted · ${poll.closed ? 'Closed' : 'Open'}`}
                       </div>
@@ -399,6 +456,11 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
                       </button>
                     </div>
                   </div>
+                  {poll.agreementRules && (
+                    <div className="rounded-xl border border-[#F3D9B1] bg-[#FFF8EB] px-3 py-2 text-[11px] font-semibold text-[#5E3A08] whitespace-pre-line">
+                      {poll.agreementRules}
+                    </div>
+                  )}
                   <div className="space-y-1.5 pt-1">
                     {poll.options.map((opt) => {
                       const pct = totalVotes > 0 ? Math.round((opt.votes / totalVotes) * 100) : 0;
@@ -602,16 +664,36 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
       {tab === 'lost_found' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!lfTitle.trim()) return;
+              let finalPhoto = lfPhotoBase64;
+              if (lfPhotoBase64) {
+                const uploadRes = await uploadImageToSupabaseStorage(
+                  lfPhotoBase64,
+                  'lost_found',
+                  'staff_lf'
+                );
+                finalPhoto = uploadRes.publicUrl;
+                if (uploadRes.error) {
+                  onShowAlert({
+                    icon: '⚠️',
+                    title:
+                      lang === 'th'
+                        ? 'อัปโหลดรูปเข้า Storage ไม่สำเร็จ'
+                        : 'Storage Upload Failed',
+                    message: uploadRes.error,
+                    tone: 'pink',
+                  });
+                }
+              }
               onAddLostFound({
                 id: `lf_${Date.now()}`,
                 title: lfTitle.trim(),
                 description: lfDesc.trim() || '-',
                 locationFound: lfLocation.trim() || 'พื้นที่ส่วนกลาง',
                 status: lfStatus,
-                photoBase64: lfPhotoBase64,
+                photoBase64: finalPhoto,
                 postedByName: authorName,
                 postedByRole: authorRole,
                 createdAt: new Date().toISOString(),

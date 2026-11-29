@@ -1,5 +1,5 @@
-import { User } from 'firebase/auth';
 import React, { useState } from 'react';
+import { CloudUser } from '../supabase';
 import { createEmptyDaily, DEFAULT_SYNC_URL } from '../data/initialData';
 import {
   Announcement,
@@ -64,7 +64,7 @@ import { WeeklyActivityLogPanel } from './WeeklyActivityLogPanel';
 
 interface StaffViewProps {
   state: AppState;
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   onForceSeedCloud: () => Promise<void>;
   members: Member[];
@@ -434,7 +434,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
       gender: newGender,
       pin: newPin,
       emoji: newEmoji || '🌟',
-      stars: 50,
+      stars: 0,
       linkedEmail: cleanNewEmail || undefined,
       personalDriveUrl: newPersonalDrive.trim() || DEFAULT_SYNC_URL,
       restrictedDocsUrl: newRestrictedDocs.trim() || DEFAULT_SYNC_URL,
@@ -2260,6 +2260,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
       <TimestampCameraModal
         open={timestampGalleryOpen}
         kids={kids}
+        kidsWithoutPhoneIds={state.settings.kidsWithoutPhoneIds ?? []}
         staffPins={staffPins}
         now={now}
         lang={lang}

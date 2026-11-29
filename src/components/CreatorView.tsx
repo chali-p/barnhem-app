@@ -1,5 +1,5 @@
-import { User } from 'firebase/auth';
 import React, { useEffect, useState } from 'react';
+import { CloudUser } from '../supabase';
 import {
   Announcement,
   AppState,
@@ -45,7 +45,7 @@ import { PinPadModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { HomeAnnouncementBox } from './HomeAnnouncementBox';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
-import { MASTER_ADMIN_EMAIL } from '../services/firestoreSync';
+import { MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
 import { QrBarcodeSheet } from './QrBarcodeSheet';
 import { StaffLeavePanel } from './StaffLeavePanel';
 import { StaffRosterPanel } from './StaffRosterPanel';
@@ -54,7 +54,7 @@ import { WeeklyActivityLogPanel } from './WeeklyActivityLogPanel';
 
 interface CreatorViewProps {
   state: AppState;
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   onForceSeedCloud: () => Promise<void>;
   now: Date;
@@ -96,6 +96,7 @@ interface CreatorViewProps {
   isExternalTenant?: boolean;
   orgName?: string;
   onResetAllKidsPenalties?: () => void;
+  onResetAllKidsStarsToZero?: () => void;
   onAddWeeklyActivityLog?: (entry: WeeklyActivityLog) => void;
   onDeleteWeeklyActivityLog?: (logId: string) => void;
   onClearWeeklyActivityLogs?: () => void;
@@ -149,6 +150,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   isExternalTenant = false,
   orgName = 'Barnhem Care & Kids',
   onResetAllKidsPenalties,
+  onResetAllKidsStarsToZero,
   onAddWeeklyActivityLog,
   onDeleteWeeklyActivityLog,
   onClearWeeklyActivityLogs,
@@ -160,6 +162,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   const [pinInput, setPinInput] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [timestampGalleryOpen, setTimestampGalleryOpen] = useState(false);
+  const [showSelfiePhoneRoster, setShowSelfiePhoneRoster] = useState(false);
 
   // Shop Item Creation State
   const [itemNameTh, setItemNameTh] = useState('');
@@ -544,9 +547,23 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
           <button
             type="button"
             onClick={() => setTimestampGalleryOpen(true)}
-            className="min-h-[42px] rounded-2xl border border-[#8FD4C6] bg-[#E8FAF6] hover:bg-[#D5F4EC] px-3.5 py-2 text-xs sm:text-sm font-extrabold text-[#114A42] cursor-pointer"
+            className="min-h-[42px] rounded-2xl border border-[#8FD4C6] bg-[#E8FAF6] hover:bg-[#D5F4EC] px-3.5 py-2 text-xs sm:text-sm font-extrabold text-[#114A42] cursor-pointer flex items-center gap-1.5"
           >
-            📸 {lang === 'th' ? `คลังภาพเช็คอิน (${todayTimestampPhotos.length}) & Google Sheet` : `Check-In Photos (${todayTimestampPhotos.length})`}
+            <span>📸</span>
+            <span>
+              {lang === 'th'
+                ? `คลังภาพเช็คอิน (${todayTimestampPhotos.length})`
+                : `Check-In Photos (${todayTimestampPhotos.length})`}
+            </span>
+            <span
+              className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
+                state.settings.enableSelfieCheckIn0008
+                  ? 'bg-[#114A42] text-white'
+                  : 'bg-[#FFF0F3] text-[#8B1D36] border border-[#F3B7C0]'
+              }`}
+            >
+              {state.settings.enableSelfieCheckIn0008 ? '🟢 0008 เปิด' : '🔒 0008 ปิด'}
+            </span>
           </button>
           {onSwitchToStaffMode && (
             <button
@@ -1454,6 +1471,41 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
           }, 50);
         };
 
+        const totalStarsAllKids = allKids.reduce((sum, k) => sum + (k.stars ?? 0), 0);
+
+        const handleConfirmResetAllStars = () => {
+          onShowAlert({
+            icon: '⭐',
+            title:
+              lang === 'th'
+                ? 'ยืนยันเคลียร์ดาวน้องทุกคนเป็น 0 ⭐?'
+                : 'Clear All Kids Stars to 0 ⭐?',
+            message:
+              lang === 'th'
+                ? `ระบบจะรีเซ็ตดาวสะสมรวม ${totalStarsAllKids.toLocaleString()} ⭐ ของน้องทั้ง ${allKids.length} คน ให้เป็น 0 ⭐ ทันทีค่ะ`
+                : `This will reset ${totalStarsAllKids.toLocaleString()} total ⭐ across ${allKids.length} kids to 0 ⭐.`,
+            tone: 'yellow',
+            confirmLabel: lang === 'th' ? 'ยืนยันเคลียร์ดาวเป็น 0' : 'Confirm Clear Stars',
+            onConfirm: () => {
+              if (onResetAllKidsStarsToZero) {
+                onResetAllKidsStarsToZero();
+              } else {
+                allKids.forEach((k) => {
+                  onUpdateKid(
+                    k.id,
+                    (prev) => ({
+                      ...prev,
+                      stars: 0,
+                      starHistory: [],
+                    }),
+                    'Creator Clear All Kids Stars to 0'
+                  );
+                });
+              }
+            },
+          });
+        };
+
         return (
           <section className="no-print rounded-[28px] border-2 border-[#BCE5DC] bg-[#FFFDF9] p-5 pastel-shadow space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1473,6 +1525,12 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                       ? `ค่าปรับสายรวม ฿${totalLateFinesThb.toLocaleString()}`
                       : `Total Fines: ฿${totalLateFinesThb.toLocaleString()}`}
                   </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-[#6B4800]">
+                    {lang === 'th'
+                      ? `ดาวสะสมรวม ${totalStarsAllKids.toLocaleString()} ⭐`
+                      : `Total Stars: ${totalStarsAllKids.toLocaleString()} ⭐`}
+                  </span>
                 </div>
               </div>
 
@@ -1485,6 +1543,14 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                       className="min-h-[38px] rounded-xl border border-[#DFD2C3] bg-[#FAF6F0] hover:bg-[#F0E6DA] px-3 py-1.5 text-xs font-bold text-[#3D322C] cursor-pointer whitespace-nowrap"
                     >
                       ⚖️ {lang === 'th' ? 'ไถ่ค่าปรับด้วยความดี ↓' : 'Good-Deed Redemption ↓'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={totalStarsAllKids === 0}
+                      onClick={handleConfirmResetAllStars}
+                      className="min-h-[38px] rounded-xl border border-[#F2DA84] bg-[#FFF7D6] hover:bg-[#FCEFA8] disabled:opacity-45 disabled:cursor-not-allowed px-3.5 py-1.5 text-xs font-extrabold text-[#6B4800] cursor-pointer whitespace-nowrap"
+                    >
+                      ⭐ {lang === 'th' ? 'เคลียร์ดาวเป็น 0' : 'Clear Stars to 0'}
                     </button>
                     <button
                       type="button"
@@ -1650,6 +1716,178 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
           onShowAlert={onShowAlert}
         />
       </div>
+
+      {/* 1D. Selfie Check-In (PIN 0008) Creator Master Switch & Phone-Owning Kids Roster */}
+      {(() => {
+        const selfieEnabled = Boolean(state.settings.enableSelfieCheckIn0008);
+        const withoutPhoneSet = new Set(state.settings.kidsWithoutPhoneIds ?? []);
+        const phoneKidsCount = allKids.filter((k) => !withoutPhoneSet.has(k.id)).length;
+        const noPhoneKidsCount = allKids.length - phoneKidsCount;
+
+        const toggleKidPhoneOwnership = (kidId: string) => {
+          const current = state.settings.kidsWithoutPhoneIds ?? [];
+          const next = current.includes(kidId)
+            ? current.filter((id) => id !== kidId)
+            : [...current, kidId];
+          onUpdateSettings({ kidsWithoutPhoneIds: next.slice(0, 100) });
+        };
+
+        return (
+          <section
+            className={`no-print rounded-[28px] border-2 p-4 sm:p-5 pastel-shadow space-y-3 ${
+              selfieEnabled
+                ? 'border-[#8AD9CA] bg-gradient-to-r from-[#ECFDF8] to-[#F7FCFF]'
+                : 'border-[#F3B7C0] bg-gradient-to-r from-[#FFF5F7] to-[#FFFDF9]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xl">🤳</span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#3D322C]">
+                    {lang === 'th'
+                      ? 'ระบบเซลฟี่เช็คอิน (รหัส 0008)'
+                      : 'Selfie Check-In System (PIN 0008)'}
+                  </h3>
+                  <span
+                    className={`rounded-xl px-2.5 py-0.5 text-xs font-extrabold ${
+                      selfieEnabled
+                        ? 'bg-[#114A42] text-white'
+                        : 'bg-[#8B1D36] text-white'
+                    }`}
+                  >
+                    {selfieEnabled
+                      ? lang === 'th'
+                        ? '🟢 เปิดอนุญาตใช้งานอยู่'
+                        : '🟢 UNLOCKED'
+                      : lang === 'th'
+                      ? '🔒 ปิดอยู่ (รอผู้สร้างเปิด 0008)'
+                      : '🔒 LOCKED UNTIL CREATOR ENABLES'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#6E5C52]">
+                  {selfieEnabled
+                    ? lang === 'th'
+                      ? `อนุญาตให้กรอกรหัส 0008 เปิดกล้องเซลฟี่เช็คอินได้แล้ว · จำกัดเฉพาะน้องที่มีมือถือ (${phoneKidsCount}/${allKids.length} คน) และส่งภาพไฟล์บีบอัดอัตโนมัติ`
+                      : `PIN 0008 is active for phone-owning kids (${phoneKidsCount}/${allKids.length}) with automatic image compression.`
+                    : lang === 'th'
+                    ? `ขณะนี้ล็อกรหัส 0008 ไว้ — ไม่มีใครเปิดกล้องเซลฟี่เช็คอินได้จนกว่าผู้สร้างจะกดปุ่มเปิดอนุญาต · สงวนสิทธิ์เฉพาะคนมีมือถือ (${phoneKidsCount}/${allKids.length} คน)`
+                    : `PIN 0008 is currently locked. Nobody can open Selfie Check-In until you press Allow Open.`}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowSelfiePhoneRoster((v) => !v)}
+                  className="min-h-[40px] rounded-xl border border-[#BEDBF0] bg-white hover:bg-[#EDF6FF] px-3 py-1.5 text-xs font-extrabold text-[#163B59] cursor-pointer"
+                >
+                  📱{' '}
+                  {lang === 'th'
+                    ? `รายชื่อคนมีมือถือ (${phoneKidsCount}/${allKids.length})`
+                    : `Phone Owners (${phoneKidsCount}/${allKids.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimestampGalleryOpen(true)}
+                  className="min-h-[40px] rounded-xl border border-[#8AD9CA] bg-white hover:bg-[#E8FAF6] px-3 py-1.5 text-xs font-extrabold text-[#114A42] cursor-pointer"
+                >
+                  🖼️ {lang === 'th' ? `คลังภาพ (${todayTimestampPhotos.length})` : `Gallery (${todayTimestampPhotos.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !selfieEnabled;
+                    onUpdateSettings({ enableSelfieCheckIn0008: next });
+                    onShowAlert({
+                      icon: next ? '🤳🟢' : '🔒',
+                      title: next
+                        ? lang === 'th'
+                          ? 'เปิดระบบเซลฟี่เช็คอิน (0008) แล้ว!'
+                          : 'Selfie Check-In (0008) Enabled!'
+                        : lang === 'th'
+                        ? 'ปิดล็อกระบบเซลฟี่เช็คอิน (0008) แล้ว'
+                        : 'Selfie Check-In (0008) Locked',
+                      message: next
+                        ? lang === 'th'
+                          ? `สามารถกรอกรหัส 0008 เพื่อถ่ายเซลฟี่เช็คอินไฟล์บีบอัดได้ทันที (เฉพาะน้องที่มีมือถือ ${phoneKidsCount} คนค่ะ)`
+                          : `PIN 0008 is now unlocked for ${phoneKidsCount} phone-owning members.`
+                        : lang === 'th'
+                        ? 'รหัส 0008 ถูกล็อกเรียบร้อยแล้ว จะไม่สามารถเปิดใช้งานได้จนกว่าคุณจะกดสั่งเปิดอีกครั้งค่ะ'
+                        : 'PIN 0008 is now locked again.',
+                      tone: next ? 'mint' : 'pink',
+                    });
+                  }}
+                  className={`min-h-[42px] rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold cursor-pointer transition-colors shadow-2xs ${
+                    selfieEnabled
+                      ? 'bg-[#8B1D36] hover:bg-[#6E1428] text-white'
+                      : 'bg-[#114A42] hover:bg-[#0B3630] text-white'
+                  }`}
+                >
+                  {selfieEnabled
+                    ? lang === 'th'
+                      ? '🔒 กดสั่งปิดระบบ 0008'
+                      : '🔒 Lock PIN 0008'
+                    : lang === 'th'
+                    ? '🟢 กดสั่งเปิดระบบ 0008'
+                    : '🟢 Allow Open PIN 0008'}
+                </button>
+              </div>
+            </div>
+
+            {showSelfiePhoneRoster && (
+              <div className="rounded-2xl border border-[#DCE8F2] bg-white p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-[#163B59]">
+                    📱 {lang === 'th' ? 'แตะชื่อน้องเพื่อกำหนดสถานะมือถือ (คนมีมือถือจะแสดงในกล้อง 0008):' : 'Tap a member to toggle mobile phone status for 0008:'}
+                    <span className="ml-2 text-[#6E5C52] font-bold">
+                      (📱 {phoneKidsCount} · 📵 {noPhoneKidsCount})
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const group1Ids = allKids.filter((k) => k.group === 1).map((k) => k.id);
+                        onUpdateSettings({ kidsWithoutPhoneIds: group1Ids });
+                      }}
+                      className="rounded-lg border border-[#F3D9B1] bg-[#FFF8EB] hover:bg-[#FDECC8] px-2.5 py-1 text-[11px] font-bold text-[#7C4A03] cursor-pointer"
+                    >
+                      📵 {lang === 'th' ? 'ตั้งน้องเล็ก (กลุ่ม 1) ไม่มีมือถือ' : 'Mark Younger Group No Phone'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ kidsWithoutPhoneIds: [] })}
+                      className="rounded-lg border border-[#BCE3DA] bg-[#EDFBF7] hover:bg-[#D5F4EC] px-2.5 py-1 text-[11px] font-bold text-[#114A42] cursor-pointer"
+                    >
+                      📱 {lang === 'th' ? 'ตั้งทุกคนมีมือถือ' : 'Mark All Have Phone'}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {allKids.map((kid) => {
+                    const hasPhone = !withoutPhoneSet.has(kid.id);
+                    return (
+                      <button
+                        key={kid.id}
+                        type="button"
+                        onClick={() => toggleKidPhoneOwnership(kid.id)}
+                        className={`min-h-[34px] rounded-xl border px-3 py-1 text-xs font-bold cursor-pointer transition-colors ${
+                          hasPhone
+                            ? 'border-[#8AD9CA] bg-[#E8FAF6] text-[#114A42]'
+                            : 'border-[#E5DAD0] bg-[#F7F3EE] text-[#8A796E] line-through'
+                        }`}
+                      >
+                        {hasPhone ? '📱' : '📵'} {kid.emoji} {kid.nickname}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* 2. MOVED TO TOP: Announcements, Secret Polls, Outing Trips & Confidential Backchannel Inbox */}
       <div id="creator-care-community" className="no-print">
@@ -2380,6 +2618,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         now={now}
         lang={lang}
         onForceSeedCloud={onForceSeedCloud}
+        onUpdateAllowedEmails={(nextEmails) => onUpdateSettings({ allowedEmails: nextEmails })}
         onShowAlert={onShowAlert}
         collapsed={Boolean(hiddenSections.cloud)}
         onToggleCollapse={() => toggleSection('cloud')}
@@ -2388,6 +2627,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
       <TimestampCameraModal
         open={timestampGalleryOpen}
         kids={state.members.filter((m) => m.role === 'kid')}
+        kidsWithoutPhoneIds={state.settings.kidsWithoutPhoneIds ?? []}
         staffPins={staffPins}
         now={now}
         lang={lang}

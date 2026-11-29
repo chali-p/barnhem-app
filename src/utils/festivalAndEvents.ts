@@ -286,6 +286,27 @@ export function getActiveFestival(
   return FESTIVAL_CATALOG.find((f) => f.id === detectedId) ?? null;
 }
 
+const FESTIVAL_START_SCHEDULE: Array<{ id: FestivalId; startMMDD: number }> = [
+  { id: 'childrens_day', startMMDD: 107 },
+  { id: 'chinese_new_year', startMMDD: 124 },
+  { id: 'valentine', startMMDD: 212 },
+  { id: 'songkran', startMMDD: 411 },
+  { id: 'mothers_day', startMMDD: 809 },
+  { id: 'halloween', startMMDD: 1027 },
+  { id: 'loy_krathong', startMMDD: 1115 },
+  { id: 'fathers_day', startMMDD: 1203 },
+  { id: 'christmas', startMMDD: 1219 },
+  { id: 'new_year', startMMDD: 1228 },
+];
+
+export function getNextUpcomingFestival(now: Date): ActiveFestivalInfo {
+  const cur = (now.getMonth() + 1) * 100 + now.getDate();
+  const nextEntry =
+    FESTIVAL_START_SCHEDULE.find((entry) => entry.startMMDD > cur) ??
+    FESTIVAL_START_SCHEDULE[0];
+  return FESTIVAL_CATALOG.find((f) => f.id === nextEntry.id) ?? FESTIVAL_CATALOG[0];
+}
+
 export function getAnnouncementScheduleStatus(
   ann: Announcement,
   now: Date
@@ -344,35 +365,46 @@ export function getDynamicTimeEventAnnouncement(
       windowTh = 'ช่วงเช้าวันหยุด (08:00–10:00 น.)';
       windowEn = 'Holiday Morning (08:00–10:00)';
       timeTitleTh =
-        day === 6
-          ? '☀️ เช้าวันเสาร์ (หลังคืนวันศุกร์ Free Day): เปิดตื่น 08:15–08:35 น. (อนุโลมถึง 08:36 น.)'
-          : day === 0
-          ? '☀️ เช้าวันอาทิตย์: เช็คอินไม่เกิน 08:15 น. (อนุโลมไม่เกิน 10 นาที / ถึง 08:25 น.)'
+        day === 0 && !holiday
+          ? '☀️ เช้าวันอาทิตย์ (หลังคืนวันเสาร์ Free Day): เด็กโตตื่น 08:15–08:31 น. · เด็กเล็ก 08:35–08:40 น.'
+          : day === 6
+          ? '🎈 เช้าวันเสาร์ (วันเสาร์ Free Day!): เก็บมือถือ 13:45–14:00 น. · รับมือถือเย็น 18:15–20:00 น.'
           : '🏖️ เช้าวันนักขัตฤกษ์: เช็คอินไม่เกิน 08:15 น. (อนุโลมไม่เกิน 10 นาที / ถึง 08:25 น.)';
       timeTitleEn =
-        day === 6
-          ? '☀️ Saturday Morning (After Free Day): Opens 08:15–08:35 (Grace to 08:36)'
-          : day === 0
-          ? '☀️ Sunday Morning: Check-In by 08:15 (10-min grace to 08:25)'
+        day === 0 && !holiday
+          ? '☀️ Sunday Morning (After Saturday Free Day): Older 08:15–08:31 · Younger 08:35–08:40'
+          : day === 6
+          ? '🎈 Saturday Morning (Free Day!): Store phone 13:45–14:00 · Evening pickup 18:15–20:00'
           : '🏖️ Public Holiday Morning: Check-In by 08:15 (10-min grace to 08:25)';
       timeBodyTh =
-        day === 6
-          ? `กดเลือกชื่อตัวเองได้เลย ไม่ต้องใส่รหัส (ห้ามกดชื่อแทนเพื่อนเด็ดขาด) · เกิน 08:36 น. บทลงโทษขึ้นอัตโนมัติตามที่โหวต · เวรบ้าน: ${dailyChoreTitleTh} · เวรครัวเช้า 09:30 น.`
-          : `กดชื่อตัวเองได้เลย ไม่ต้องใส่รหัส (ห้ามกดแทนเพื่อน) · พี่เกดต้องเดินปลุกและไขกุญแจ เด็กๆ ต้องรีบทำเวลานะคะ · เวรบ้าน: ${dailyChoreTitleTh} · เวรครัวเช้า (${day === 0 ? 'อาทิตย์ 09:15 น.' : 'นักขัตฤกษ์ 09:30 น.'})`;
+        day === 0 && !holiday
+          ? `เด็กโตตั้งนาฬิกาปลุกด้วยตนเองตื่นมาเช็คอิน 08:15–08:31 น. · เด็กเล็กได้ยินเสียงพี่เลี้ยงปลุกเช็คอิน 08:35–08:40 น. · กดชื่อตัวเองได้เลย ไม่ต้องใส่รหัส · เวรบ้าน: ${dailyChoreTitleTh} · เวรครัวเช้า 09:15 น.`
+          : `วันนี้เป็นวันเสาร์ Free Day สั่งเซเว่นได้นะคะ! · กดชื่อตัวเองได้เลย ไม่ต้องใส่รหัส (ห้ามกดแทนเพื่อน) · เวรบ้าน: ${dailyChoreTitleTh} · เวรครัวเช้า (${day === 6 || holiday ? '09:30 น.' : '09:15 น.'})`;
       timeBodyEn =
-        day === 6
-          ? `Tap your own name directly without PIN (never tap for a friend) · Past 08:36 triggers your voted penalty · House chore: ${dailyChoreTitleEn} · Kitchen duty 09:30.`
-          : `Tap your own name directly without PIN (never tap for a friend) · P'Ked wakes kids and unlocks doors, so hurry! House chore: ${dailyChoreTitleEn} · Kitchen duty (${day === 0 ? 'Sun 09:15' : 'Holiday 09:30'}).`;
+        day === 0 && !holiday
+          ? `Older kids set alarm to check in 08:15–08:31 · Younger kids check in 08:35–08:40 when woken by staff · Direct tap without PIN · House chore: ${dailyChoreTitleEn} · Kitchen duty 09:15.`
+          : `Happy Saturday Free Day (7-Eleven orders open!) · Tap your own name directly without PIN · House chore: ${dailyChoreTitleEn} · Kitchen duty (${day === 6 || holiday ? '09:30' : '09:15'}).`;
+    } else if (day === 6 && mins >= 12 * 60) {
+      windowTh = 'วันเสาร์ Free Day (13:45–23:59 น.)';
+      windowEn = 'Saturday Free Day (13:45–23:59)';
+      timeTitleTh = '🎈 วันเสาร์ Free Day! วันนี้สามารถสั่งเซเว่นได้นะคะ 🏪';
+      timeTitleEn = '🎈 Happy Saturday Free Day! 7-Eleven orders available today! 🏪';
+      timeBodyTh =
+        'เก็บมือถือบ่ายวันหยุด 13:45–14:00 น. · ทำภารกิจเสร็จ/รับมือถือ 18:15–20:00 น. · คืนวันเสาร์ไม่ต้องเก็บมือถือ · วันอาทิตย์เปิดตื่น: เด็กโต 08:15–08:31 น. · เด็กเล็ก 08:35–08:40 น.\nเด็กโตทุกคนที่มีโทรศัพท์จะต้องตั้งนาฬิกาปลุกด้วยตนเองเพื่อตื่นมาเช็คอินด้วยนะคะ';
+      timeBodyEn =
+        'Store phone 13:45–14:00 · Pick up phone 18:15–20:00 · Keep phone tonight · Sunday wake-up check-in: Older 08:15–08:31 · Younger 08:35–08:40.\nOlder kids with phones must set an alarm themselves to wake up and check in!';
+      badgeTh = '🎈 วันเสาร์ Free Day';
+      badgeEn = '🎈 Saturday Free Day';
     } else if (mins < 15 * 60 + 30) {
       windowTh = 'ช่วงกลางวันหยุด (10:00–15:30 น.)';
       windowEn = 'Holiday Afternoon (10:00–15:30)';
       timeTitleTh =
         kid.group === 2
-          ? '🏡 ช่วงบ่ายวันหยุด: เด็กโตเก็บมือถือไม่เกิน 14:00 น. และห้ามนอนกลางวัน'
+          ? '🏡 ช่วงบ่ายวันหยุด: เก็บมือถือ 13:45–14:00 น. และห้ามนอนกลางวัน'
           : '🎨 ช่วงบ่ายวันหยุด: ทำกิจกรรมบ้าน ดูแลสัตว์เลี้ยง & เตรียมเวรครัว 15:30 น.';
       timeTitleEn =
         kid.group === 2
-          ? '🏡 Holiday Afternoon: Store phone by 14:00 & no daytime naps'
+          ? '🏡 Holiday Afternoon: Store phone 13:45–14:00 & no daytime naps'
           : '🎨 Holiday Afternoon: House activities, pet care & 15:30 kitchen prep';
       timeBodyTh = `เตรียมตัวเวรห้องครัวตอนเย็น 15:30 น. และทำเวร "${dailyChoreTitleTh}" ให้เรียบร้อยนะคะ`;
       timeBodyEn = `Evening kitchen duty starts at 15:30; remember house chore "${dailyChoreTitleEn}".`;
@@ -389,11 +421,11 @@ export function getDynamicTimeEventAnnouncement(
       timeTitleTh =
         kid.group === 1
           ? '🌙 รอบค่ำ: เตรียมตัวเข้าด่านบอสภาษา 20:00 น. และเข้านอน 21:00 น.'
-          : '📱 รอบค่ำ: เช็คลิสต์ครบ 4 ข้อรับมือถือ 18:30 น. และคืนเครื่องไม่เกิน 21:00 / 22:45 น.';
+          : '📱 รอบค่ำ: ทำภารกิจครบ 4 ข้อรับมือถือ และคืนเครื่องไม่เกิน 21:00 / 22:45 น.';
       timeTitleEn =
         kid.group === 1
           ? '🌙 Night: 20:00 Language Boss Stage & 21:00 bedtime'
-          : '📱 Night: 4-item checklist for 18:30 phone pickup & curfew return';
+          : '📱 Night: Complete checklist for evening phone & curfew return';
       timeBodyTh = 'อย่าลืมคืนมือถือก่อนเวลา Curfew และพักผ่อนให้เพียงพอนะคะ';
       timeBodyEn = 'Return phone before curfew and get a good rest!';
     }
@@ -427,17 +459,6 @@ export function getDynamicTimeEventAnnouncement(
       timeBodyEn = `After school: 15:30 kitchen shift and house chore "${dailyChoreTitleEn}".`;
       badgeTh = '🏫 เหตุการณ์กลางวัน';
       badgeEn = '🏫 Daytime Event';
-    } else if (day === 5 && mins >= 15 * 60) {
-      windowTh = 'วันศุกร์ Free Day (15:00–22:45 น.)';
-      windowEn = 'Friday Free Day (15:00–22:45)';
-      timeTitleTh = '🎈 วันศุกร์ Free Day! วันนี้สามารถสั่งเซเว่นได้นะคะ 🏪';
-      timeTitleEn = '🎈 Happy Friday Free Day! 7-Eleven orders available today! 🏪';
-      timeBodyTh =
-        'กลับบ้านและเก็บโทรศัพท์มือถือ 15:00–18:00 น. · มารับโทรศัพท์มือถือ 18:15–22:45 น. · คืนวันศุกร์ไม่ต้องเก็บมือถือ · วันเสาร์เปิดตื่น 08:15–08:35 น. (อนุโลมได้ไม่เกิน 1 นาที / ถึง 08:36 น.) กดชื่อตัวเองได้เลย ไม่ต้องใส่รหัส (ห้ามกดแทนเพื่อน)\nทุกคนที่มีโทรศัพท์จะต้องตั้งปลุกก่อนเวลาเผื่อเดินมาเช็คอินด้วยนะเด็กๆ';
-      timeBodyEn =
-        'Return home & store phone 15:00–18:00 · Pick up phone 18:15–22:45 · Keep phone tonight · Saturday check-in opens 08:15–08:35 (1-min grace to 08:36), tap your own name directly without PIN (never tap for a friend).\nEveryone with a phone must set an alarm ahead of time to walk over and check in!';
-      badgeTh = '🎈 วันศุกร์ Free Day';
-      badgeEn = '🎈 Friday Free Day';
     } else if (mins < 18 * 60 + 30) {
       windowTh = 'กะเย็นกลับบ้าน (15:30–18:30 น.)';
       windowEn = 'Afternoon Return (15:30–18:30)';

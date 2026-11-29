@@ -1,18 +1,28 @@
 import {
   createEmptyDaily,
+  createUrgentFreedayPoll,
   INITIAL_APP_STATE,
   LEGACY_KID_PIN_MIGRATIONS,
   TARGET_NOV25_KID_PINS,
+  URGENT_FREEDAY_POLL_ID,
 } from '../data/initialData';
 import { AppState, ReturnHomePhoto } from '../types/barnhem';
 import { pruneWeeklyActivityLogs } from './activityLogRetention';
 import { sanitizeSecretPolls } from './expressKiosk';
-import { migrateHolidayAfternoonPhoneCommand } from './loginCommandsPreset';
+import {
+  migrateFreeDayFridayToSaturday,
+  migrateHolidayAfternoonPhoneCommand,
+} from './loginCommandsPreset';
 import { ensureCurrentWeekAllowance } from './piggyBank';
+import {
+  applyOneTimeZeroStarMigration,
+  CLEAR_STARS_ZERO_NOV28_STORAGE_KEY,
+} from './starResetMigration';
 import { getDateKey } from './timeRules';
 
 const STORAGE_KEY = 'barnhem_super_app_v1';
 const PIN_BATCH_NOV25_KEY = 'barnhem_pin_batch_nov25_v1';
+const URGENT_POLL_FREEDAY_V1_SEEDED_KEY = 'barnhem_urgent_poll_freeday_v1_seeded';
 
 export function loadAppState(): AppState {
   const todayKey = getDateKey(new Date());
@@ -28,7 +38,7 @@ export function loadAppState(): AppState {
 
     // Ensure all initial members exist (e.g. if chefs or new members were added)
     const existingIds = new Set(existingMembers.map((m) => m.id));
-    const mergedMembers = [
+    const rawMergedMembers = [
       ...existingMembers.map((m) => {
         const baseDaily = createEmptyDaily(todayKey, m.daily);
         const daily =
@@ -89,6 +99,14 @@ export function loadAppState(): AppState {
       ...INITIAL_APP_STATE.members.filter((m) => !existingIds.has(m.id)),
     ];
 
+    const shouldRunZeroStarMigration =
+      localStorage.getItem(CLEAR_STARS_ZERO_NOV28_STORAGE_KEY) !== 'done';
+    const zeroStarMig = shouldRunZeroStarMigration
+      ? applyOneTimeZeroStarMigration(rawMergedMembers, new Date())
+      : { members: rawMergedMembers, changed: false };
+    const mergedMembers = zeroStarMig.members;
+    const didMigrateZeroStars = zeroStarMig.changed;
+
     const existingShopIds = new Set((parsed.shopItems ?? []).map((s) => s.id));
     const missingMinimartItems = INITIAL_APP_STATE.shopItems.filter(
       (s) => !existingShopIds.has(s.id) && s.id.startsWith('minimart_')
@@ -110,8 +128,22 @@ export function loadAppState(): AppState {
       ...(parsed.settings ?? {}),
       creatorPins: migratedCreatorPins,
     };
-    const { settings: migratedSettings, changed: didMigrateStorePhone } =
+    const { settings: storePhoneMigrated, changed: didMigrateStorePhone } =
       migrateHolidayAfternoonPhoneCommand(rawMergedSettings, mergedMembers);
+    const { settings: migratedSettings, changed: didMigrateFreeDay } =
+      migrateFreeDayFridayToSaturday(storePhoneMigrated);
+
+    const sanitizedPolls = sanitizeSecretPolls(
+      Array.isArray(parsed.polls)
+        ? parsed.polls.filter((p) => p.id !== 'poll_weekend_activity')
+        : []
+    );
+    const shouldSeedUrgentFreeday =
+      !localStorage.getItem(URGENT_POLL_FREEDAY_V1_SEEDED_KEY) &&
+      !sanitizedPolls.some((p) => p.id === URGENT_FREEDAY_POLL_ID);
+    const finalPolls = shouldSeedUrgentFreeday
+      ? [createUrgentFreedayPoll(), ...sanitizedPolls]
+      : sanitizedPolls;
 
     const nextState: AppState = {
       members: mergedMembers,
@@ -125,11 +157,7 @@ export function loadAppState(): AppState {
             (a) => a.id !== 'ann_welcome' && !a.id.startsWith('ann_welcome_')
           )
         : [],
-      polls: sanitizeSecretPolls(
-        Array.isArray(parsed.polls)
-          ? parsed.polls.filter((p) => p.id !== 'poll_weekend_activity')
-          : []
-      ),
+      polls: finalPolls,
       trips: Array.isArray(parsed.trips)
         ? parsed.trips.filter((t) => t.id !== 'trip_weekend_park')
         : [],
@@ -152,11 +180,23 @@ export function loadAppState(): AppState {
       settings: migratedSettings,
       lastSyncedAt: parsed.lastSyncedAt ?? null,
     };
-    if (applyBatchNov25 || didMigrateStorePhone) {
+    if (
+      applyBatchNov25 ||
+      didMigrateStorePhone ||
+      didMigrateFreeDay ||
+      didMigrateZeroStars ||
+      shouldSeedUrgentFreeday
+    ) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
         if (applyBatchNov25) {
           localStorage.setItem(PIN_BATCH_NOV25_KEY, 'done');
+        }
+        if (shouldRunZeroStarMigration) {
+          localStorage.setItem(CLEAR_STARS_ZERO_NOV28_STORAGE_KEY, 'done');
+        }
+        if (shouldSeedUrgentFreeday) {
+          localStorage.setItem(URGENT_POLL_FREEDAY_V1_SEEDED_KEY, '1');
         }
       } catch {
         // Ignore storage write errors
@@ -233,6 +273,7 @@ export async function postTimestampPhotoToGoogleSheet(
         activityLabel: photo.activityLabel ?? 'เช็คอินไทม์แสตมป์',
         note: photo.note ?? '',
         driveFolderUrl: photo.driveFolderUrl ?? '',
+        compressedSizeKb: photo.compressedSizeKb ?? null,
         imageBase64: photo.imageBase64,
       },
     };

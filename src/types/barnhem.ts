@@ -344,6 +344,8 @@ export interface ReturnHomePhoto {
   activityLabel?: string;
   note?: string;
   confirmedBy?: string;
+  compressedSizeKb?: number;
+  originalSizeKb?: number;
 }
 
 export interface Announcement {
@@ -380,6 +382,8 @@ export interface SecretPoll {
   kidChoices?: Record<string, string>;
   closed: boolean;
   reopenedAfterAutoClose?: boolean;
+  isUrgent?: boolean;
+  agreementRules?: string;
   authorName: string;
   createdAt: string;
 }
@@ -616,6 +620,7 @@ export interface AppSettings {
   useOwnStorageOnly?: boolean; // True = store only locally + org's own Google Sheet/Drive (0 bytes on central Firestore)
   enableCoinsAndPiggyBank?: boolean; // Default false: keep coins & piggy bank off on kid screens until Creator enables it
   showHomeAnnouncementBox?: boolean; // Default true: Creator controls whether the Home announcement box is shown or stopped
+  enableSelfieCheckIn0008?: boolean; // Default false: PIN 0008 Selfie Check-In stays locked until Creator turns it ON
   organizationPreset?: OrganizationPresetId;
   automationAddons?: AutomationAddonId[];
   customQuickCommands?: CustomQuickCommand[];
@@ -627,6 +632,7 @@ export interface AppSettings {
   weekendLatePenaltyPreset?: 'weekend_late_no_phone_no_711' | 'weekend_late_no_freeday_no_711';
   kidAwaySecretCode?: string;
   kidAwaySecretDateKey?: string | null;
+  allowedEmails?: string[];
 }
 
 export interface CustomQuickCommand {

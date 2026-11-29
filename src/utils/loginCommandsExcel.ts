@@ -53,7 +53,7 @@ export interface ExportableCommandRow {
 const SCOPE_TO_TH: Record<CommandDaySchedule['scope'], string> = {
   all_days: 'ทุกวัน',
   school_days: 'วันไปโรงเรียน (จ-ศ)',
-  friday_freeday: 'วันศุกร์ Free Day',
+  friday_freeday: 'วันเสาร์ Free Day',
   weekends_holidays: 'วันหยุด (ส-อา/นักขัตฤกษ์)',
   custom_days: 'เลือกรายวันเอง',
 };
@@ -223,7 +223,7 @@ export function exportLoginCommandsToExcel(
     ['ค่ามาตรฐานสำหรับคอลัมน์ "โซนวันใช้งาน"', 'ค่ามาตรฐานสำหรับ "วิธียืนยัน"', 'ค่ามาตรฐานสำหรับ "ประเภทปุ่ม"', 'ค่ามาตรฐานสำหรับ "สถานะ"'],
     ['ทุกวัน', 'กดชื่อได้เลย', 'เช็คชื่อสร้างเอง', 'เปิด'],
     ['วันไปโรงเรียน (จ-ศ)', 'น้องใส่ PIN เอง', 'บทลงโทษ', 'ปิด'],
-    ['วันศุกร์ Free Day', 'พี่เลี้ยงใส่ PIN', 'ขออนุญาตทำการบ้าน', ''],
+    ['วันเสาร์ Free Day', 'พี่เลี้ยงใส่ PIN', 'ขออนุญาตทำการบ้าน', ''],
     ['วันหยุด (ส-อา/นักขัตฤกษ์)', '', 'มาตรฐาน', ''],
     ['เลือกรายวันเอง', '', '', ''],
     ['', '', '', ''],
@@ -411,8 +411,10 @@ function parseDayScheduleCells(
       scope = 'school_days';
     } else if (
       z === 'friday_freeday' ||
-      z.includes('ศุกร์') ||
+      z === 'saturday_freeday' ||
       z.includes('free day') ||
+      z.includes('ฟรีเดย์') ||
+      z.includes('ศุกร์') ||
       z.includes('friday')
     ) {
       scope = 'friday_freeday';

@@ -1,4 +1,3 @@
-import { onAuthStateChanged, User } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CenteredAlertModal, QrScannerModal } from './components/CenteredAlertModal';
 import { ChefView } from './components/ChefView';
@@ -19,32 +18,44 @@ import { StaffSystemGuideView } from './components/StaffSystemGuideView';
 import { StaffView } from './components/StaffView';
 import { TimestampCameraModal } from './components/TimestampCameraModal';
 import { TutorView } from './components/TutorView';
-import { createEmptyDaily } from './data/initialData';
-import { auth, signInWithGoogleCloud, signOutCloud } from './firebase';
 import {
-  DEFAULT_ORG_ID,
+  createEmptyDaily,
+  createUrgentFreedayPoll,
+  URGENT_FREEDAY_POLL_ID,
+} from './data/initialData';
+import {
+  CloudUser,
+  emitPendingOAuthUrl,
+  getSupabaseConfigError,
+  signInWithGoogleCloud,
+  signOutCloud,
+  subscribeCloudAuth,
+  subscribePendingOAuthUrl,
+} from './supabase';
+import {
+  checkSupabaseFoundationMembership,
   isMasterAdminEmail,
   MASTER_ADMIN_EMAIL,
+  normalizeEmail,
   pullFoundationCloudOnce,
-  pullPublicKioskBoardOnce,
-  seedCloudIfEmpty,
+  seedSupabaseIfEmpty,
   subscribeFoundationCloud,
   subscribeLinkedKidCloud,
-  subscribePublicKioskBoard,
   syncLinkedKidPollVoteToCloud,
   syncLinkedKidSelfToCloud,
-  syncPublicKioskBoardNow,
   syncStateDiffToCloud,
-} from './services/firestoreSync';
+} from './services/supabaseSync';
 import { subscribeMyRegistration } from './services/platformRegistrations';
 import {
   ActiveTenantContext,
   Announcement,
   AppMode,
+  AppSettings,
   AppState,
   CommandAccessRule,
   CustomQuickCommand,
   DeedRedemption,
+  FestivalId,
   FriendVisitRequest,
   GoldenPoolLog,
   KindnessCard,
@@ -99,6 +110,14 @@ import {
   hasExpiredWeeklyActivityLogs,
   pruneWeeklyActivityLogs,
 } from './utils/activityLogRetention';
+import {
+  applyOneTimeZeroStarMigration,
+  CLEAR_STARS_ZERO_NOV28_STORAGE_KEY,
+  hasZeroStarMigrationMarker,
+  resetAllMembersStarsToZero,
+} from './utils/starResetMigration';
+import { FESTIVAL_CATALOG, getActiveFestival } from './utils/festivalAndEvents';
+import { getFestivalHomeTheme } from './utils/festivalThemes';
 import { getDateKey, getEffectiveNow } from './utils/timeRules';
 
 const THEME_OPTIONS: { id: PastelTheme; swatch: string; labelTh: string; labelEn: string }[] = [
@@ -112,37 +131,18 @@ const THEME_OPTIONS: { id: PastelTheme; swatch: string; labelTh: string; labelEn
 
 const ACTIVE_TENANT_STORAGE_KEY = 'barnhem_active_tenant_v1';
 
-function mergePollsFromKioskBoard(
-  localPolls: SecretPoll[],
-  cloudPolls: SecretPoll[]
-): SecretPoll[] {
-  const localById = new Map(localPolls.map((p) => [p.id, p]));
-  return cloudPolls.map((cp) => {
-    const lp = localById.get(cp.id);
-    if (!lp) return cp;
-    const localOnlyVoters = lp.votedKidIds.filter(
-      (kidId) => !cp.votedKidIds.includes(kidId)
-    );
-    if (localOnlyVoters.length === 0) {
-      return lp.kidChoices ? { ...cp, kidChoices: lp.kidChoices } : cp;
-    }
-    const optionExtraVotes = new Map<string, number>();
-    for (const kidId of localOnlyVoters) {
-      const chosenOptId = lp.kidChoices?.[kidId];
-      if (chosenOptId) {
-        optionExtraVotes.set(chosenOptId, (optionExtraVotes.get(chosenOptId) ?? 0) + 1);
-      }
-    }
-    return {
-      ...cp,
-      options: cp.options.map((opt) => ({
-        ...opt,
-        votes: opt.votes + (optionExtraVotes.get(opt.id) ?? 0),
-      })),
-      votedKidIds: [...cp.votedKidIds, ...localOnlyVoters],
-      ...(lp.kidChoices ? { kidChoices: lp.kidChoices } : {}),
-    };
-  });
+
+function isAuthorizedFoundationUser(
+  user: CloudUser | null,
+  settings: AppSettings,
+  tenant: ActiveTenantContext | null
+): boolean {
+  if (!user) return false;
+  if (tenant && tenant.ownerUid === user.uid) return true;
+  const email = normalizeEmail(user.email);
+  if (!email) return false;
+  if (isMasterAdminEmail(email)) return true;
+  return (settings.allowedEmails ?? []).some((e) => normalizeEmail(e) === email);
 }
 
 export default function App() {
@@ -190,6 +190,20 @@ export default function App() {
       ? saved
       : 'rose';
   });
+  const [homeFestivalPreview, setHomeFestivalPreview] = useState<
+    FestivalId | 'auto' | 'none' | null
+  >(() => {
+    try {
+      const saved = localStorage.getItem('barnhem_home_festival_preview_v1');
+      if (saved === 'auto' || saved === 'none') return saved;
+      if (saved && FESTIVAL_CATALOG.some((f) => f.id === saved)) {
+        return saved as FestivalId;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
   const [mode, setMode] = useState<AppMode>('magic_door');
   const [selectedKidId, setSelectedKidId] = useState<string | null>(null);
   const [returnToManagerAfterKid, setReturnToManagerAfterKid] = useState(false);
@@ -206,26 +220,27 @@ export default function App() {
     getEffectiveNow(state.settings.simulatedTimeIso)
   );
   const [alertPayload, setAlertPayload] = useState<ModalAlertPayload | null>(null);
-  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudUser, setCloudUser] = useState<CloudUser | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [pendingOAuthUrl, setPendingOAuthUrl] = useState<string | null>(null);
   const [linkedKidSession, setLinkedKidSession] = useState<LinkedKidSession | null>(null);
 
   const stateRef = useRef<AppState>(state);
   stateRef.current = state;
-  const cloudUserRef = useRef<User | null>(cloudUser);
+  const cloudUserRef = useRef<CloudUser | null>(cloudUser);
   cloudUserRef.current = cloudUser;
   const activeTenantRef = useRef<ActiveTenantContext | null>(activeTenant);
   activeTenantRef.current = activeTenant;
   const linkedKidSessionRef = useRef<LinkedKidSession | null>(linkedKidSession);
   linkedKidSessionRef.current = linkedKidSession;
+  const foundationSyncAuthorizedRef = useRef(false);
   const manualLeftTenantRef = useRef(false);
   const langRef = useRef<Language>(lang);
   langRef.current = lang;
   const pendingRetryBaseStateRef = useRef<AppState | null>(null);
   const hasMergedInitialCloudMembersRef = useRef(false);
   const hasMergedInitialCloudRecordsRef = useRef(false);
-  const hasSyncedKioskBoardRef = useRef(false);
   const lastCloudPullAtRef = useRef(0);
 
   const persistActiveStateLocal = useCallback((nextState: AppState, tenant: ActiveTenantContext | null) => {
@@ -243,6 +258,18 @@ export default function App() {
     document.documentElement.setAttribute('data-pastel-theme', pastelTheme);
     localStorage.setItem('barnhem_pastel_theme', pastelTheme);
   }, [pastelTheme]);
+
+  useEffect(() => {
+    try {
+      if (homeFestivalPreview === null) {
+        localStorage.removeItem('barnhem_home_festival_preview_v1');
+      } else {
+        localStorage.setItem('barnhem_home_festival_preview_v1', homeFestivalPreview);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [homeFestivalPreview]);
 
   // Auto-activate approved external foundation workspace when signed in
   useEffect(() => {
@@ -287,334 +314,387 @@ export default function App() {
     return () => unsub();
   }, [cloudUser, activeTenant]);
 
-  // Firebase Auth & Tenant-Scoped Real-Time Firestore Sync
+  useEffect(() => {
+    return subscribePendingOAuthUrl((url) => {
+      setPendingOAuthUrl(url);
+    });
+  }, []);
+
+  // Supabase Auth & Real-Time PostgreSQL Sync across all 6 barnhem_* tables
   useEffect(() => {
     let cancelled = false;
     let unsubCloud: (() => void) | null = null;
-    let unsubKioskBoard: (() => void) | null = null;
 
-    const attachPublicKioskBoard = (orgId: string) => {
-      if (unsubKioskBoard) {
-        unsubKioskBoard();
-        unsubKioskBoard = null;
-      }
-      unsubKioskBoard = subscribePublicKioskBoard(orgId, ({ polls, announcements }) => {
+    const unsubAuth = subscribeCloudAuth(
+      async (user) => {
         if (cancelled) return;
-        setState((prev) => {
-          const mergedPolls = mergePollsFromKioskBoard(prev.polls, polls);
-          const next: AppState = {
-            ...prev,
-            polls: mergedPolls,
-            announcements,
-            lastSyncedAt: new Date().toISOString(),
-          };
-          stateRef.current = next;
-          if (!linkedKidSessionRef.current) {
-            persistActiveStateLocal(next, activeTenantRef.current);
-          }
-          return next;
-        });
-      });
-    };
-
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      if (cancelled) return;
-      setCloudUser(user);
-      cloudUserRef.current = user;
-      setCloudSyncError(null);
-      hasMergedInitialCloudMembersRef.current = false;
-      hasMergedInitialCloudRecordsRef.current = false;
-      hasSyncedKioskBoardRef.current = false;
-      if (unsubCloud) {
-        unsubCloud();
-        unsubCloud = null;
-      }
-      if (unsubKioskBoard) {
-        unsubKioskBoard();
-        unsubKioskBoard = null;
-      }
-      if (!user) {
-        manualLeftTenantRef.current = false;
-        pendingRetryBaseStateRef.current = null;
-        if (linkedKidSessionRef.current) {
-          linkedKidSessionRef.current = null;
-          setLinkedKidSession(null);
-          setSelectedKidId(null);
-          const restored = loadAppState();
-          stateRef.current = restored;
-          setState(restored);
+        setCloudUser(user);
+        cloudUserRef.current = user;
+        setCloudSyncError(null);
+        hasMergedInitialCloudMembersRef.current = false;
+        hasMergedInitialCloudRecordsRef.current = false;
+        foundationSyncAuthorizedRef.current = false;
+        if (unsubCloud) {
+          unsubCloud();
+          unsubCloud = null;
         }
-        if (activeTenantRef.current) {
-          sessionStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-          activeTenantRef.current = null;
-          setActiveTenant(null);
-          const mainState = loadAppState();
-          stateRef.current = mainState;
-          setState(mainState);
-        }
-        setCloudSyncing(false);
-        attachPublicKioskBoard(DEFAULT_ORG_ID);
-        return;
-      }
-
-      const tenant = activeTenantRef.current;
-      const isMaster = isMasterAdminEmail(user.email);
-      const canSyncTenant = Boolean(tenant && tenant.ownerUid === user.uid);
-      const canSyncMain = !tenant && isMaster;
-
-      // If user is neither org owner nor master admin, check if they are a linked kid logging in on their own device
-      if (!canSyncTenant && !canSyncMain) {
-        setCloudSyncing(true);
-        attachPublicKioskBoard(tenant?.orgId ?? DEFAULT_ORG_ID);
-        unsubCloud = subscribeLinkedKidCloud(
-          user,
-          ({ member, session }) => {
-            if (activeTenantRef.current) return;
-            const isInitialKidActivation =
-              !linkedKidSessionRef.current ||
-              linkedKidSessionRef.current.memberDocId !== session.memberDocId;
-            linkedKidSessionRef.current = session;
-            setLinkedKidSession(session);
-            setState((prev) => {
-              const next: AppState = {
-                ...prev,
-                members: [member],
-                lastSyncedAt: new Date().toISOString(),
-              };
-              stateRef.current = next;
-              return next;
-            });
-            if (isInitialKidActivation) {
-              setMode('magic_door');
-              setSelectedKidId(member.id);
-            }
-            setCloudSyncing(false);
-          },
-          () => {
-            if (linkedKidSessionRef.current) {
-              linkedKidSessionRef.current = null;
-              setLinkedKidSession(null);
-              setSelectedKidId(null);
-              const restored = loadAppState();
-              stateRef.current = restored;
-              setState(restored);
-            }
-            setCloudSyncing(false);
-          },
-          (patch) => {
-            if (!linkedKidSessionRef.current) return;
-            setState((prev) => {
-              const next: AppState = {
-                ...prev,
-                ...patch,
-                ...(patch.polls
-                  ? { polls: mergePollsFromKioskBoard(prev.polls, patch.polls) }
-                  : {}),
-                lastSyncedAt: new Date().toISOString(),
-              };
-              stateRef.current = next;
-              return next;
-            });
-          },
-          (settings) => {
-            if (!linkedKidSessionRef.current) return;
-            setState((prev) => {
-              const next: AppState = {
-                ...prev,
-                settings,
-                lastSyncedAt: new Date().toISOString(),
-              };
-              stateRef.current = next;
-              return next;
-            });
+        if (!user) {
+          manualLeftTenantRef.current = false;
+          pendingRetryBaseStateRef.current = null;
+          if (linkedKidSessionRef.current) {
+            linkedKidSessionRef.current = null;
+            setLinkedKidSession(null);
+            setSelectedKidId(null);
+            const restored = loadAppState();
+            stateRef.current = restored;
+            setState(restored);
           }
-        );
-        return;
-      }
-
-      if (linkedKidSessionRef.current) {
-        linkedKidSessionRef.current = null;
-        setLinkedKidSession(null);
-      }
-
-      // Skip central Firestore writes/subscriptions when external org uses its own local + Sheet/Drive storage
-      if (canSyncTenant && stateRef.current.settings.useOwnStorageOnly) {
-        setCloudSyncing(false);
-        return;
-      }
-
-      const orgId = canSyncTenant && tenant ? tenant.orgId : DEFAULT_ORG_ID;
-      setCloudSyncing(true);
-      try {
-        await seedCloudIfEmpty(stateRef.current, user, orgId);
-        if (cancelled) return;
-        unsubCloud = subscribeFoundationCloud(
-          user,
-          (cloudMembers) => {
-            const isFirstMerge = !hasMergedInitialCloudMembersRef.current;
-            hasMergedInitialCloudMembersRef.current = true;
-            let resolvedMembers = cloudMembers;
-            let shouldPushMergedTrash = false;
-
-            if (isFirstMerge) {
-              const prevLocal = stateRef.current;
-              const localTodayKey = getDateKey(
-                getEffectiveNow(prevLocal.settings.simulatedTimeIso)
-              );
-              const localById = new Map(prevLocal.members.map((m) => [m.id, m]));
-              resolvedMembers = cloudMembers.map((cm) => {
-                const lm = localById.get(cm.id);
-                if (!lm) return cm;
-                const mergedByDate = {
-                  ...(lm.daily?.trashDutyByDate ?? {}),
-                  ...(cm.daily?.trashDutyByDate ?? {}),
-                };
-                if (
-                  lm.daily?.dateKey &&
-                  lm.daily.trashDutyDone &&
-                  !mergedByDate[lm.daily.dateKey]?.done
-                ) {
-                  mergedByDate[lm.daily.dateKey] = {
-                    done: true,
-                    doneAt: lm.daily.trashDutyDoneAt ?? null,
-                    confirmedBy: lm.daily.trashDutyConfirmedBy ?? cm.nickname,
-                  };
-                }
-                const hasNewLocalDateEntries =
-                  Object.keys(mergedByDate).length >
-                  Object.keys(cm.daily?.trashDutyByDate ?? {}).length;
-                const needsSameDayTrashMerge =
-                  lm.daily?.dateKey === localTodayKey &&
-                  cm.daily?.dateKey === localTodayKey &&
-                  lm.daily.trashDutyDone &&
-                  !cm.daily.trashDutyDone &&
-                  lm.daily.trashDutyDoneAt;
-                if (needsSameDayTrashMerge || hasNewLocalDateEntries) {
-                  shouldPushMergedTrash = true;
-                  return {
-                    ...cm,
-                    daily: {
-                      ...cm.daily,
-                      ...(needsSameDayTrashMerge
-                        ? {
-                            trashDutyDone: true,
-                            trashDutyDoneAt: lm.daily.trashDutyDoneAt,
-                            trashDutyConfirmedBy: lm.daily.trashDutyConfirmedBy ?? cm.nickname,
-                          }
-                        : {}),
-                      trashDutyByDate: mergedByDate,
-                    },
-                  };
-                }
-                return cm;
-              });
-            }
-
-            setCloudSyncError(null);
-            const baseForPush = stateRef.current;
-            setState((prev) => {
-              const next: AppState = {
-                ...prev,
-                members: resolvedMembers,
-                lastSyncedAt: new Date().toISOString(),
-              };
-              stateRef.current = next;
-              persistActiveStateLocal(next, activeTenantRef.current);
-              return next;
-            });
-
-            if (shouldPushMergedTrash) {
-              const cloudOnlyPrev: AppState = { ...baseForPush, members: cloudMembers };
-              void syncStateDiffToCloud(cloudOnlyPrev, stateRef.current, user, orgId).catch((err) => {
-                console.error('Auto-merge local trash duty sync error:', err);
-                pendingRetryBaseStateRef.current = pendingRetryBaseStateRef.current ?? cloudOnlyPrev;
-                setCloudSyncError(err instanceof Error ? err.message : String(err));
-              });
-            }
-          },
-          (patch) => {
-            const isFirstRecordsMerge = !hasMergedInitialCloudRecordsRef.current;
-            hasMergedInitialCloudRecordsRef.current = true;
-            setCloudSyncError(null);
-            const baseLocal = stateRef.current;
-            let resolvedPatch = patch;
-            let shouldPushLocalPolls = false;
-
-            if (
-              isFirstRecordsMerge &&
-              (patch.polls?.length ?? 0) === 0 &&
-              baseLocal.polls.length > 0
-            ) {
-              const sanitizedLocalPolls = baseLocal.polls
-                .filter((p) => p && p.id !== 'poll_weekend_activity')
-                .map((p) => sanitizeSaturdayLatePenaltyPoll(p).poll);
-              if (sanitizedLocalPolls.length > 0) {
-                resolvedPatch = { ...patch, polls: sanitizedLocalPolls };
-                shouldPushLocalPolls = true;
-              }
-            }
-
-            setState((prev) => {
-              const next: AppState = {
-                ...prev,
-                ...resolvedPatch,
-                lastSyncedAt: new Date().toISOString(),
-              };
-              stateRef.current = next;
-              persistActiveStateLocal(next, activeTenantRef.current);
-              return next;
-            });
-
-            if (shouldPushLocalPolls) {
-              hasSyncedKioskBoardRef.current = true;
-              const cloudOnlyPrev: AppState = { ...baseLocal, polls: [] };
-              const nextStateForPush: AppState = { ...baseLocal, ...resolvedPatch };
-              void syncStateDiffToCloud(cloudOnlyPrev, nextStateForPush, user, orgId).catch((err) => {
-                console.error('Auto-merge local polls sync error:', err);
-                pendingRetryBaseStateRef.current = pendingRetryBaseStateRef.current ?? cloudOnlyPrev;
-                setCloudSyncError(err instanceof Error ? err.message : String(err));
-              });
-            } else if (!hasSyncedKioskBoardRef.current) {
-              hasSyncedKioskBoardRef.current = true;
-              const nextStateForKiosk: AppState = { ...baseLocal, ...resolvedPatch };
-              void syncPublicKioskBoardNow(nextStateForKiosk, user, orgId).catch((err) => {
-                console.error('Initial kiosk_board publish error:', err);
-              });
-            }
-          },
-          (settings) => {
-            setCloudSyncError(null);
-            setState((prev) => {
-              const next: AppState = {
-                ...prev,
-                settings,
-                lastSyncedAt: new Date().toISOString(),
-              };
-              stateRef.current = next;
-              persistActiveStateLocal(next, activeTenantRef.current);
-              return next;
-            });
-          },
-          orgId,
-          (err) => {
-            setCloudSyncError(err instanceof Error ? err.message : String(err));
+          if (activeTenantRef.current) {
+            sessionStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+            activeTenantRef.current = null;
+            setActiveTenant(null);
+            const mainState = loadAppState();
+            stateRef.current = mainState;
+            setState(mainState);
           }
-        );
-      } catch (err) {
-        console.error('Cloud sync initialization error:', err);
-        setCloudSyncError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) {
           setCloudSyncing(false);
+          return;
         }
+
+        const tenant = activeTenantRef.current;
+        const canSyncTenant = Boolean(tenant && tenant.ownerUid === user.uid);
+        const isMaster = isMasterAdminEmail(user.email);
+
+        // Skip Supabase writes/subscriptions when external org uses its own local + Sheet/Drive storage
+        if (canSyncTenant && stateRef.current.settings.useOwnStorageOnly) {
+          setCloudSyncing(false);
+          return;
+        }
+
+        setCloudSyncing(true);
+        try {
+          const isAllowed = await checkSupabaseFoundationMembership();
+          if (cancelled) return;
+
+          if (!isAllowed) {
+            const msg =
+              langRef.current === 'th'
+                ? `อีเมล ${user.email ?? '(ไม่ระบุ)'} ยังไม่อยู่ในรายการ allowed_emails ของ barnhem_settings.main (กรุณาล็อกอินด้วย ${MASTER_ADMIN_EMAIL} ก่อน หรือให้ผู้ดูแลเพิ่มอีเมลนี้ในระบบค่ะ)`
+                : `Email ${user.email ?? '(unknown)'} is not listed in barnhem_settings.main.allowed_emails yet.`;
+            setCloudSyncError(msg);
+            setAlertPayload({
+              icon: '🔒',
+              title:
+                langRef.current === 'th'
+                  ? 'ไม่มีสิทธิ์เข้าถึงฐานข้อมูล Supabase'
+                  : 'Supabase Access Not Permitted',
+              message: msg,
+              tone: 'pink',
+            });
+            setCloudSyncing(false);
+            return;
+          }
+
+          if (!isMaster && !canSyncTenant) {
+            const pulled = await pullFoundationCloudOnce();
+            if (cancelled) return;
+            const email = normalizeEmail(user.email);
+            const matchedKid = (pulled.members ?? []).find(
+              (m) => m.role === 'kid' && normalizeEmail(m.linkedEmail) === email
+            );
+
+            if (matchedKid) {
+              unsubCloud = subscribeLinkedKidCloud(
+                user,
+                ({ member, session }) => {
+                  if (activeTenantRef.current) return;
+                  const isInitialKidActivation =
+                    !linkedKidSessionRef.current ||
+                    linkedKidSessionRef.current.memberDocId !== session.memberDocId;
+                  linkedKidSessionRef.current = session;
+                  setLinkedKidSession(session);
+                  setCloudSyncError(null);
+                  setState((prev) => {
+                    const next: AppState = {
+                      ...prev,
+                      members: [member],
+                      lastSyncedAt: new Date().toISOString(),
+                    };
+                    stateRef.current = next;
+                    return next;
+                  });
+                  if (isInitialKidActivation) {
+                    setMode('magic_door');
+                    setSelectedKidId(member.id);
+                  }
+                  setCloudSyncing(false);
+                },
+                () => {
+                  if (linkedKidSessionRef.current) {
+                    linkedKidSessionRef.current = null;
+                    setLinkedKidSession(null);
+                    setSelectedKidId(null);
+                    const restored = loadAppState();
+                    stateRef.current = restored;
+                    setState(restored);
+                  }
+                  setCloudSyncing(false);
+                },
+                (patch) => {
+                  if (!linkedKidSessionRef.current) return;
+                  setState((prev) => {
+                    const next: AppState = {
+                      ...prev,
+                      ...patch,
+                      lastSyncedAt: new Date().toISOString(),
+                    };
+                    stateRef.current = next;
+                    return next;
+                  });
+                },
+                (settings) => {
+                  if (!linkedKidSessionRef.current) return;
+                  setState((prev) => {
+                    const next: AppState = {
+                      ...prev,
+                      settings,
+                      lastSyncedAt: new Date().toISOString(),
+                    };
+                    stateRef.current = next;
+                    return next;
+                  });
+                },
+                (err) => {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setCloudSyncError(msg);
+                }
+              );
+              return;
+            }
+          }
+
+          if (linkedKidSessionRef.current) {
+            linkedKidSessionRef.current = null;
+            setLinkedKidSession(null);
+          }
+
+          foundationSyncAuthorizedRef.current = true;
+          await seedSupabaseIfEmpty(stateRef.current, user);
+          if (cancelled) return;
+
+          unsubCloud = subscribeFoundationCloud(
+            user,
+            (cloudMembers) => {
+              const isFirstMerge = !hasMergedInitialCloudMembersRef.current;
+              hasMergedInitialCloudMembersRef.current = true;
+              let resolvedMembers = cloudMembers;
+              let shouldPushMergedTrash = false;
+
+              if (isFirstMerge) {
+                const prevLocal = stateRef.current;
+                const localTodayKey = getDateKey(
+                  getEffectiveNow(prevLocal.settings.simulatedTimeIso)
+                );
+                const localById = new Map(prevLocal.members.map((m) => [m.id, m]));
+                resolvedMembers = cloudMembers.map((cm) => {
+                  const lm = localById.get(cm.id);
+                  if (!lm) return cm;
+                  const mergedByDate = {
+                    ...(lm.daily?.trashDutyByDate ?? {}),
+                    ...(cm.daily?.trashDutyByDate ?? {}),
+                  };
+                  if (
+                    lm.daily?.dateKey &&
+                    lm.daily.trashDutyDone &&
+                    !mergedByDate[lm.daily.dateKey]?.done
+                  ) {
+                    mergedByDate[lm.daily.dateKey] = {
+                      done: true,
+                      doneAt: lm.daily.trashDutyDoneAt ?? null,
+                      confirmedBy: lm.daily.trashDutyConfirmedBy ?? cm.nickname,
+                    };
+                  }
+                  const hasNewLocalDateEntries =
+                    Object.keys(mergedByDate).length >
+                    Object.keys(cm.daily?.trashDutyByDate ?? {}).length;
+                  const needsSameDayTrashMerge =
+                    lm.daily?.dateKey === localTodayKey &&
+                    cm.daily?.dateKey === localTodayKey &&
+                    lm.daily.trashDutyDone &&
+                    !cm.daily.trashDutyDone &&
+                    lm.daily.trashDutyDoneAt;
+                  if (needsSameDayTrashMerge || hasNewLocalDateEntries) {
+                    shouldPushMergedTrash = true;
+                    return {
+                      ...cm,
+                      daily: {
+                        ...cm.daily,
+                        ...(needsSameDayTrashMerge
+                          ? {
+                              trashDutyDone: true,
+                              trashDutyDoneAt: lm.daily.trashDutyDoneAt,
+                              trashDutyConfirmedBy: lm.daily.trashDutyConfirmedBy ?? cm.nickname,
+                            }
+                          : {}),
+                        trashDutyByDate: mergedByDate,
+                      },
+                    };
+                  }
+                  return cm;
+                });
+              }
+
+              let shouldPushClearedStars = false;
+              if (!hasZeroStarMigrationMarker(resolvedMembers)) {
+                const starMig = applyOneTimeZeroStarMigration(resolvedMembers, new Date());
+                if (starMig.changed) {
+                  resolvedMembers = starMig.members;
+                  shouldPushClearedStars = true;
+                  try {
+                    localStorage.setItem(CLEAR_STARS_ZERO_NOV28_STORAGE_KEY, 'done');
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }
+              }
+
+              setCloudSyncError(null);
+              const baseForPush = stateRef.current;
+              setState((prev) => {
+                const next: AppState = {
+                  ...prev,
+                  members: resolvedMembers,
+                  lastSyncedAt: new Date().toISOString(),
+                };
+                stateRef.current = next;
+                persistActiveStateLocal(next, activeTenantRef.current);
+                return next;
+              });
+
+              if (shouldPushMergedTrash || shouldPushClearedStars) {
+                const cloudOnlyPrev: AppState = { ...baseForPush, members: cloudMembers };
+                const nextForPush: AppState = { ...baseForPush, members: resolvedMembers };
+                void syncStateDiffToCloud(cloudOnlyPrev, nextForPush, user).catch((err) => {
+                  console.error('Auto-merge local sync error:', err);
+                  pendingRetryBaseStateRef.current =
+                    pendingRetryBaseStateRef.current ?? cloudOnlyPrev;
+                  setCloudSyncError(err instanceof Error ? err.message : String(err));
+                });
+              }
+            },
+            (patch) => {
+              const isFirstRecordsMerge = !hasMergedInitialCloudRecordsRef.current;
+              hasMergedInitialCloudRecordsRef.current = true;
+              setCloudSyncError(null);
+              const baseLocal = stateRef.current;
+              let resolvedPatch = patch;
+              let shouldPushLocalPolls = false;
+
+              if (
+                isFirstRecordsMerge &&
+                (patch.polls?.length ?? 0) === 0 &&
+                baseLocal.polls.length > 0
+              ) {
+                const sanitizedLocalPolls = baseLocal.polls
+                  .filter((p) => p && p.id !== 'poll_weekend_activity')
+                  .map((p) => sanitizeSaturdayLatePenaltyPoll(p).poll);
+                if (sanitizedLocalPolls.length > 0) {
+                  resolvedPatch = { ...patch, polls: sanitizedLocalPolls };
+                  shouldPushLocalPolls = true;
+                }
+              }
+
+              if (isFirstRecordsMerge) {
+                const currentCloudPolls = resolvedPatch.polls ?? [];
+                const hasUrgentInCloud = currentCloudPolls.some(
+                  (p) => p.id === URGENT_FREEDAY_POLL_ID
+                );
+                let urgentCloudSeeded = false;
+                try {
+                  urgentCloudSeeded =
+                    localStorage.getItem('barnhem_urgent_poll_freeday_v1_cloud_pushed') === '1';
+                } catch {
+                  urgentCloudSeeded = false;
+                }
+                if (!hasUrgentInCloud && !urgentCloudSeeded) {
+                  const seededUrgentPoll =
+                    baseLocal.polls.find((p) => p.id === URGENT_FREEDAY_POLL_ID) ??
+                    createUrgentFreedayPoll();
+                  resolvedPatch = {
+                    ...resolvedPatch,
+                    polls: [seededUrgentPoll, ...currentCloudPolls],
+                  };
+                  shouldPushLocalPolls = true;
+                  try {
+                    localStorage.setItem('barnhem_urgent_poll_freeday_v1_cloud_pushed', '1');
+                  } catch {
+                    // ignore storage errors
+                  }
+                }
+              }
+
+              setState((prev) => {
+                const next: AppState = {
+                  ...prev,
+                  ...resolvedPatch,
+                  lastSyncedAt: new Date().toISOString(),
+                };
+                stateRef.current = next;
+                persistActiveStateLocal(next, activeTenantRef.current);
+                return next;
+              });
+
+              if (shouldPushLocalPolls) {
+                const cloudOnlyPrev: AppState = { ...baseLocal, polls: patch.polls ?? [] };
+                const nextStateForPush: AppState = { ...baseLocal, ...resolvedPatch };
+                void syncStateDiffToCloud(cloudOnlyPrev, nextStateForPush, user).catch((err) => {
+                  console.error('Auto-merge local polls sync error:', err);
+                  pendingRetryBaseStateRef.current =
+                    pendingRetryBaseStateRef.current ?? cloudOnlyPrev;
+                  setCloudSyncError(err instanceof Error ? err.message : String(err));
+                });
+              }
+            },
+            (settings) => {
+              setCloudSyncError(null);
+              setState((prev) => {
+                const next: AppState = {
+                  ...prev,
+                  settings,
+                  lastSyncedAt: new Date().toISOString(),
+                };
+                stateRef.current = next;
+                persistActiveStateLocal(next, activeTenantRef.current);
+                return next;
+              });
+            },
+            (err) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              setCloudSyncError(msg);
+            }
+          );
+        } catch (err) {
+          console.error('Supabase sync initialization error:', err);
+          const msg = err instanceof Error ? err.message : String(err);
+          setCloudSyncError(msg);
+        } finally {
+          if (!cancelled) {
+            setCloudSyncing(false);
+          }
+        }
+      },
+      (authErr) => {
+        if (cancelled) return;
+        const msg = authErr instanceof Error ? authErr.message : String(authErr);
+        setCloudSyncError(msg);
+        setCloudSyncing(false);
       }
-    });
+    );
 
     return () => {
       cancelled = true;
       unsubAuth();
       if (unsubCloud) unsubCloud();
-      if (unsubKioskBoard) unsubKioskBoard();
     };
   }, [activeTenant?.orgId, state.settings.useOwnStorageOnly, persistActiveStateLocal]);
 
@@ -661,16 +741,17 @@ export default function App() {
   }, []);
 
   const pushStateDiffSafely = useCallback(
-    async (prev: AppState, next: AppState, user: User, orgId: string) => {
+    async (prev: AppState, next: AppState, user: CloudUser) => {
       const effectivePrev = pendingRetryBaseStateRef.current ?? prev;
       try {
-        await syncStateDiffToCloud(effectivePrev, next, user, orgId);
+        await syncStateDiffToCloud(effectivePrev, next, user);
         pendingRetryBaseStateRef.current = null;
         setCloudSyncError(null);
       } catch (err) {
-        console.error('Cloud sync write error:', err);
+        console.error('Supabase write error:', err);
         pendingRetryBaseStateRef.current = pendingRetryBaseStateRef.current ?? prev;
-        setCloudSyncError(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        setCloudSyncError(msg);
       }
     },
     []
@@ -698,7 +779,14 @@ export default function App() {
         if (prevKid && nextKid) {
           void syncLinkedKidSelfToCloud(prevKid, nextKid, kidSession, user).catch((err) => {
             console.error('Linked kid sync error:', err);
-            setCloudSyncError(err instanceof Error ? err.message : String(err));
+            const msg = err instanceof Error ? err.message : String(err);
+            setCloudSyncError(msg);
+            showAlert({
+              icon: '⚠️',
+              title: langRef.current === 'th' ? 'บันทึกข้อมูลลง Supabase ไม่สำเร็จ' : 'Supabase Save Error',
+              message: msg,
+              tone: 'pink',
+            });
           });
         }
         if (withSyncMeta.polls !== prev.polls) {
@@ -709,7 +797,14 @@ export default function App() {
           for (const poll of changedPolls) {
             void syncLinkedKidPollVoteToCloud(poll, kidSession, user).catch((err) => {
               console.error('Linked kid poll vote sync error:', err);
-              setCloudSyncError(err instanceof Error ? err.message : String(err));
+              const msg = err instanceof Error ? err.message : String(err);
+              setCloudSyncError(msg);
+              showAlert({
+                icon: '⚠️',
+                title: langRef.current === 'th' ? 'บันทึกคะแนนโหวตไม่สำเร็จ' : 'Vote Save Error',
+                message: msg,
+                tone: 'pink',
+              });
             });
           }
         }
@@ -718,27 +813,47 @@ export default function App() {
       void postSyncToDriveOrSheet(withSyncMeta, eventLabel);
       if (user) {
         const canSyncTenant = Boolean(tenant && tenant.ownerUid === user.uid);
-        const canSyncMain = !tenant && isMasterAdminEmail(user.email);
-        if (canSyncTenant && tenant && !withSyncMeta.settings.useOwnStorageOnly) {
-          void pushStateDiffSafely(prev, withSyncMeta, user, tenant.orgId);
-        } else if (canSyncMain) {
-          void pushStateDiffSafely(prev, withSyncMeta, user, DEFAULT_ORG_ID);
+        const canSyncFoundation =
+          foundationSyncAuthorizedRef.current ||
+          isAuthorizedFoundationUser(user, withSyncMeta.settings, tenant);
+        if (canSyncTenant && withSyncMeta.settings.useOwnStorageOnly) {
+          return;
+        }
+        if (canSyncFoundation) {
+          void pushStateDiffSafely(prev, withSyncMeta, user);
         }
       }
     },
-    [persistActiveStateLocal, pushStateDiffSafely]
+    [persistActiveStateLocal, pushStateDiffSafely, showAlert]
   );
 
   const handlePullFromCloud = useCallback(
     async (options?: { silent?: boolean }) => {
       const user = cloudUserRef.current;
-      if (!user) return;
+      if (!user) {
+        const msg =
+          getSupabaseConfigError(langRef.current) ||
+          (langRef.current === 'th'
+            ? 'กรุณาเชื่อมต่อ Google Account เพื่อดึงข้อมูลจาก Supabase ค่ะ'
+            : 'Please sign in with Google to pull data from Supabase.');
+        if (!options?.silent) {
+          setCloudSyncError(msg);
+          showAlert({
+            icon: '🔐',
+            title: langRef.current === 'th' ? 'ยังไม่ได้เข้าสู่ระบบคลาวด์' : 'Not Signed In',
+            message: msg,
+            tone: 'peach',
+          });
+        }
+        return;
+      }
       const tenant = activeTenantRef.current;
       const canSyncTenant = Boolean(tenant && tenant.ownerUid === user.uid);
-      const canSyncMain = !tenant && isMasterAdminEmail(user.email);
-      if (!canSyncTenant && !canSyncMain) return;
       if (canSyncTenant && stateRef.current.settings.useOwnStorageOnly) return;
-      const orgId = canSyncTenant && tenant ? tenant.orgId : DEFAULT_ORG_ID;
+      const canPullFoundation =
+        foundationSyncAuthorizedRef.current ||
+        isAuthorizedFoundationUser(user, stateRef.current.settings, tenant);
+      if (!canPullFoundation) return;
 
       lastCloudPullAtRef.current = Date.now();
       if (!options?.silent) setCloudSyncing(true);
@@ -747,11 +862,10 @@ export default function App() {
           await pushStateDiffSafely(
             pendingRetryBaseStateRef.current,
             stateRef.current,
-            user,
-            orgId
+            user
           );
         }
-        const pulled = await pullFoundationCloudOnce(user, orgId);
+        const pulled = await pullFoundationCloudOnce();
         setCloudSyncError(null);
         setState((prev) => {
           const next: AppState = {
@@ -770,12 +884,12 @@ export default function App() {
             icon: '☁️✅',
             title:
               langRef.current === 'th'
-                ? 'ดึงข้อมูลล่าสุดจากคลาวด์แล้ว!'
-                : 'Synced Latest Cloud Data!',
+                ? 'ดึงข้อมูลล่าสุดจาก Supabase แล้ว!'
+                : 'Synced Latest Supabase Data!',
             message:
               langRef.current === 'th'
-                ? 'อัปเดตสถานะเวรทิ้งขยะ รายชื่อ และข้อมูลทั้งหมดให้ตรงกับคลาวด์ล่าสุดเรียบร้อยค่ะ'
-                : 'Trash duty, members, and records are now refreshed from the cloud.',
+                ? 'อัปเดตสถานะเวรทิ้งขยะ รายชื่อ และข้อมูลทั้งหมดให้ตรงกับฐานข้อมูล Supabase ล่าสุดเรียบร้อยค่ะ'
+                : 'Members, logs, polls, and records are now refreshed from Supabase.',
             tone: 'mint',
           });
         }
@@ -787,8 +901,8 @@ export default function App() {
             icon: '⚠️',
             title:
               langRef.current === 'th'
-                ? 'ดึงข้อมูลจากคลาวด์ไม่สำเร็จ'
-                : 'Cloud Refresh Failed',
+                ? 'ดึงข้อมูลจาก Supabase ไม่สำเร็จ'
+                : 'Supabase Refresh Failed',
             message: msg,
             tone: 'pink',
           });
@@ -802,93 +916,26 @@ export default function App() {
 
   const handleRefreshSecretPolls = useCallback(async () => {
     const user = cloudUserRef.current;
-    const tenant = activeTenantRef.current;
-    const canSyncTenant = Boolean(user && tenant && tenant.ownerUid === user.uid);
-    const canSyncMain = Boolean(user && !tenant && isMasterAdminEmail(user.email));
-    const orgId = tenant ? tenant.orgId : DEFAULT_ORG_ID;
-
-    if (user && (canSyncMain || canSyncTenant) && !(canSyncTenant && stateRef.current.settings.useOwnStorageOnly)) {
-      await handlePullFromCloud({ silent: true });
-      try {
-        await syncPublicKioskBoardNow(stateRef.current, user, orgId);
-      } catch (err) {
-        console.error('Public kiosk_board manual sync failed:', err);
-      }
-      const openCount = stateRef.current.polls.filter((p) => !p.closed).length;
+    if (!user) {
+      const configErr = getSupabaseConfigError(langRef.current);
+      const msg =
+        configErr ||
+        (langRef.current === 'th'
+          ? 'กรุณาเชื่อมต่อ Google Account เพื่อดึงหัวข้อโหวตล่าสุดจากฐานข้อมูล Supabase ค่ะ'
+          : 'Please sign in with Google to load latest secret polls from Supabase.');
+      setCloudSyncError(msg);
       showAlert({
-        icon: '☁️✅',
-        title: langRef.current === 'th' ? 'อัปเดตหัวข้อโหวตล่าสุดแล้ว!' : 'Polls Refreshed!',
-        message:
-          langRef.current === 'th'
-            ? `ซิงค์ข้อมูลจากคลาวด์และเผยแพร่ขึ้นกระดานแท็บเล็ตเรียบร้อย (${openCount} หัวข้อเปิดรับอยู่)`
-            : `Synced from cloud and published to tablet board (${openCount} open).`,
-        tone: 'mint',
+        icon: '🔐',
+        title: langRef.current === 'th' ? 'กรุณาเชื่อมต่อคลาวด์ก่อน' : 'Sign In Required',
+        message: msg,
+        tone: 'peach',
       });
       return;
     }
+    await handlePullFromCloud({ silent: false });
+  }, [handlePullFromCloud, showAlert]);
 
-    setCloudSyncing(true);
-    try {
-      const board = await pullPublicKioskBoardOnce(orgId);
-      if (!board) {
-        showAlert({
-          icon: '📲',
-          title:
-            langRef.current === 'th'
-              ? 'ยังไม่มีหัวข้อโหวตบนคลาวด์'
-              : 'No Cloud Polls Found Yet',
-          message:
-            langRef.current === 'th'
-              ? 'กรุณาเปิดหน้าเว็บที่เครื่องหลัก (ที่สร้างหัวข้อโหวตไว้) แล้วรีเฟรชหน้า 1 ครั้ง เพื่อให้หัวข้อถูกส่งขึ้นคลาวด์อัตโนมัติค่ะ'
-              : 'Please open and refresh the app once on the main Creator device so polls publish to the cloud.',
-          tone: 'peach',
-        });
-        return;
-      }
-      setCloudSyncError(null);
-      setState((prev) => {
-        const mergedPolls = mergePollsFromKioskBoard(prev.polls, board.polls);
-        const next: AppState = {
-          ...prev,
-          polls: mergedPolls,
-          announcements: board.announcements,
-          lastSyncedAt: new Date().toISOString(),
-        };
-        stateRef.current = next;
-        if (!linkedKidSessionRef.current) {
-          persistActiveStateLocal(next, activeTenantRef.current);
-        }
-        return next;
-      });
-      const openCount = board.polls.filter((p) => !p.closed).length;
-      showAlert({
-        icon: '☁️✅',
-        title: langRef.current === 'th' ? 'ดึงหัวข้อโหวตล่าสุดแล้ว!' : 'Polls Updated!',
-        message:
-          board.polls.length > 0
-            ? langRef.current === 'th'
-              ? `พบหัวข้อโหวตทั้งหมด ${board.polls.length} หัวข้อ (เปิดรับอยู่ ${openCount} หัวข้อ)`
-              : `Loaded ${board.polls.length} poll(s) (${openCount} open).`
-            : langRef.current === 'th'
-            ? 'เชื่อมต่อคลาวด์สำเร็จ แต่ยังไม่มีหัวข้อโหวตในขณะนี้ค่ะ (รบกวนรีเฟรชหน้าเครื่องหลัก 1 ครั้งหากเพิ่งสร้างหัวข้อไว้)'
-            : 'Connected to cloud, but no polls are posted right now.',
-        tone: 'mint',
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setCloudSyncError(msg);
-      showAlert({
-        icon: '⚠️',
-        title: langRef.current === 'th' ? 'ดึงหัวข้อโหวตไม่สำเร็จ' : 'Refresh Failed',
-        message: msg,
-        tone: 'pink',
-      });
-    } finally {
-      setCloudSyncing(false);
-    }
-  }, [handlePullFromCloud, persistActiveStateLocal, showAlert]);
-
-  // Auto-refresh from Firestore when browser wakes/focuses tab or regains internet
+  // Auto-refresh from Supabase when browser wakes/focuses tab or regains internet
   useEffect(() => {
     const triggerRefreshIfDue = () => {
       if (Date.now() - lastCloudPullAtRef.current < 8000) return;
@@ -913,13 +960,41 @@ export default function App() {
 
   const handleForceSeedCloud = useCallback(async () => {
     const user = cloudUserRef.current;
-    if (!user) return;
+    if (!user) {
+      const msg =
+        getSupabaseConfigError(langRef.current) ||
+        (langRef.current === 'th'
+          ? 'กรุณาล็อกอิน Google ก่อนอัปโหลดข้อมูลขึ้น Supabase ค่ะ'
+          : 'Please sign in with Google before uploading to Supabase.');
+      setCloudSyncError(msg);
+      showAlert({
+        icon: '🔐',
+        title: langRef.current === 'th' ? 'ยังไม่ได้เข้าสู่ระบบคลาวด์' : 'Not Signed In',
+        message: msg,
+        tone: 'peach',
+      });
+      return;
+    }
     const tenant = activeTenantRef.current;
     const canSyncTenant = Boolean(tenant && tenant.ownerUid === user.uid);
-    const canSyncMain = !tenant && isMasterAdminEmail(user.email);
-    if (!canSyncTenant && !canSyncMain) return;
     if (canSyncTenant && stateRef.current.settings.useOwnStorageOnly) return;
-    const orgId = canSyncTenant && tenant ? tenant.orgId : DEFAULT_ORG_ID;
+    const canUpload =
+      foundationSyncAuthorizedRef.current ||
+      isAuthorizedFoundationUser(user, stateRef.current.settings, tenant);
+    if (!canUpload) {
+      const msg =
+        langRef.current === 'th'
+          ? `อีเมล ${user.email ?? ''} ยังไม่มีสิทธิ์อัปโหลดข้อมูล (กรุณาเพิ่มใน allowed_emails ของ barnhem_settings.main)`
+          : `Email ${user.email ?? ''} is not authorized to upload.`;
+      setCloudSyncError(msg);
+      showAlert({
+        icon: '🔒',
+        title: langRef.current === 'th' ? 'ไม่มีสิทธิ์บันทึกข้อมูล' : 'Upload Unauthorized',
+        message: msg,
+        tone: 'pink',
+      });
+      return;
+    }
 
     setCloudSyncing(true);
     try {
@@ -930,6 +1005,7 @@ export default function App() {
         sickReports: [],
         snackBills: [],
         kitchenLogs: [],
+        returnHomePhotos: [],
         announcements: [],
         polls: [],
         trips: [],
@@ -943,19 +1019,19 @@ export default function App() {
         staffLeaves: [],
         weeklyActivityLogs: [],
       };
-      await syncStateDiffToCloud(emptyPrev, stateRef.current, user, orgId);
+      await syncStateDiffToCloud(emptyPrev, stateRef.current, user);
       pendingRetryBaseStateRef.current = null;
       setCloudSyncError(null);
       showAlert({
         icon: '☁️⬆️',
         title:
           langRef.current === 'th'
-            ? 'อัปโหลดข้อมูลจากเครื่องนี้ขึ้นคลาวด์แล้ว!'
-            : 'Uploaded Local Data to Cloud!',
+            ? 'อัปโหลดข้อมูลจากเครื่องนี้ขึ้น Supabase แล้ว!'
+            : 'Uploaded Local Data to Supabase!',
         message:
           langRef.current === 'th'
-            ? 'ข้อมูลทั้งหมดของเครื่องนี้ถูกบันทึกขึ้นคลาวด์แล้ว เครื่องอื่นสามารถกดรีเฟรชหรือรอรับข้อมูลอัตโนมัติได้เลยค่ะ'
-            : 'All data from this device has been pushed to the cloud.',
+            ? 'ข้อมูลทั้งหมดของเครื่องนี้ถูกบันทึกขึ้นฐานข้อมูล Supabase แล้ว เครื่องอื่นสามารถกดรีเฟรชหรือรอรับข้อมูลอัตโนมัติได้เลยค่ะ'
+            : 'All data from this device has been pushed to Supabase.',
         tone: 'mint',
       });
     } catch (err) {
@@ -965,8 +1041,8 @@ export default function App() {
         icon: '⚠️',
         title:
           langRef.current === 'th'
-            ? 'อัปโหลดขึ้นคลาวด์ไม่สำเร็จ'
-            : 'Upload to Cloud Failed',
+            ? 'อัปโหลดขึ้น Supabase ไม่สำเร็จ'
+            : 'Upload to Supabase Failed',
         message: msg,
         tone: 'pink',
       });
@@ -2257,6 +2333,30 @@ export default function App() {
     });
   }, [commitStateChange, lang, showAlert]);
 
+  const handleResetAllKidsStarsToZero = useCallback(() => {
+    commitStateChange(
+      (prev) => ({
+        ...prev,
+        members: resetAllMembersStarsToZero(prev.members, now, { preserveMarker: true }),
+      }),
+      'Creator Clear All Kids Stars to 0'
+    );
+    try {
+      localStorage.setItem(CLEAR_STARS_ZERO_NOV28_STORAGE_KEY, 'done');
+    } catch {
+      // Ignore storage errors
+    }
+    showAlert({
+      icon: '⭐',
+      title: lang === 'th' ? 'เคลียร์ดาวทุกคนเป็น 0 เรียบร้อย!' : 'All Stars Reset to 0!',
+      message:
+        lang === 'th'
+          ? 'รีเซ็ตยอดดาวสะสมและประวัติดาวของน้องทุกคนเป็น 0 ⭐ เรียบร้อยแล้วค่ะ'
+          : 'All kids’ star balances and star histories have been cleared to 0 ⭐.',
+      tone: 'mint',
+    });
+  }, [commitStateChange, lang, now, showAlert]);
+
   const handleSendManagerGift = useCallback(
     (params: {
       target: 'all' | 'group1' | 'group2' | 'group3' | string;
@@ -2567,18 +2667,61 @@ export default function App() {
     : null;
 
   const isCleanHomeScreen = mode === 'magic_door' && !selectedKid;
+  const effectiveFestivalChoice: FestivalId | 'auto' | 'none' =
+    homeFestivalPreview ?? state.settings.activeFestivalOverride ?? 'auto';
+  const activeHomeFestival = getActiveFestival(now, effectiveFestivalChoice);
+  const activeFestivalTheme = activeHomeFestival
+    ? getFestivalHomeTheme(activeHomeFestival.id)
+    : null;
+  const homeThemeStyle =
+    isCleanHomeScreen && activeFestivalTheme
+      ? ({
+          background: activeFestivalTheme.pageBgGradient,
+          '--bg-canvas': activeFestivalTheme.frameBg,
+          '--theme-border': activeFestivalTheme.frameBorder,
+          '--theme-border-alt': activeFestivalTheme.softBorder,
+          '--theme-frame-bg': activeFestivalTheme.frameBg,
+          '--theme-soft-bg': activeFestivalTheme.softBg,
+          '--theme-btn-bg': activeFestivalTheme.btnBg,
+          '--theme-btn-border': activeFestivalTheme.btnBorder,
+          '--theme-accent-text': activeFestivalTheme.accentText,
+        } as React.CSSProperties)
+      : undefined;
+
+  useEffect(() => {
+    if (isCleanHomeScreen && activeFestivalTheme) {
+      document.body.style.backgroundColor = activeFestivalTheme.softBg;
+      return () => {
+        document.body.style.backgroundColor = '';
+      };
+    }
+    document.body.style.backgroundColor = '';
+    return undefined;
+  }, [isCleanHomeScreen, activeFestivalTheme]);
 
   return (
-    <div className="min-h-screen flex flex-col overflow-x-hidden">
-      {/* Clean minimal brand bar on Home screen matching screenshot */}
+    <div
+      className="min-h-screen flex flex-col overflow-x-hidden transition-colors duration-300"
+      style={homeThemeStyle}
+    >
+      {/* Clean minimal brand bar on Home screen */}
       {isCleanHomeScreen && (
         <header
-          className="no-print sticky top-0 z-30 border-b bg-white/85 backdrop-blur-md"
-          style={{ borderColor: 'var(--theme-border-alt)' }}
+          className="no-print sticky top-0 z-30 border-b backdrop-blur-md transition-colors duration-300"
+          style={{
+            backgroundColor: activeFestivalTheme
+              ? activeFestivalTheme.headerBg
+              : 'rgba(255, 255, 255, 0.85)',
+            borderColor: activeFestivalTheme
+              ? activeFestivalTheme.headerBorder
+              : 'var(--theme-border-alt)',
+          }}
         >
           <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
             <div className="flex items-center gap-1.5 sm:gap-2 text-sm sm:text-base font-extrabold text-[#3D322C] truncate min-w-0">
-              <span className="shrink-0">🏡</span>
+              <span className="shrink-0">
+                {activeHomeFestival ? activeHomeFestival.emoji : '🏡'}
+              </span>
               <span className="truncate">
                 {activeTenant ? activeTenant.orgName : 'Barnhem Care & Kids'}
               </span>
@@ -2685,6 +2828,50 @@ export default function App() {
         </header>
       )}
 
+      {/* Global visible error alert banner when any Supabase fetch/save error occurs */}
+      {cloudSyncError && (
+        <div
+          role="alert"
+          className="no-print max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3"
+        >
+          <div className="rounded-2xl border-2 border-[#E69AAA] bg-[#FFF0F3] px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <span className="text-lg shrink-0" aria-hidden="true">
+                ⚠️
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-extrabold text-[#8B1D36]">
+                  {lang === 'th'
+                    ? 'แจ้งเตือนข้อผิดพลาดการเชื่อมต่อฐานข้อมูล Supabase'
+                    : 'Supabase Database Sync Error'}
+                </p>
+                <p className="text-xs text-[#6E1F32] break-words mt-0.5">{cloudSyncError}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {cloudUser && (
+                <button
+                  type="button"
+                  disabled={cloudSyncing}
+                  onClick={() => void handlePullFromCloud()}
+                  className="min-h-[34px] rounded-xl border border-[#D48A9B] bg-white hover:bg-[#FFE4EA] px-3 py-1 text-xs font-extrabold text-[#8B1D36] cursor-pointer disabled:opacity-60"
+                >
+                  🔄 {lang === 'th' ? 'ลองซิงค์อีกครั้ง' : 'Retry Sync'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCloudSyncError(null)}
+                aria-label={lang === 'th' ? 'ปิดการแจ้งเตือน' : 'Dismiss error'}
+                className="min-h-[34px] min-w-[34px] rounded-xl border border-[#F3B7C0] bg-white hover:bg-[#FFE4EA] px-2 py-1 text-xs font-extrabold text-[#8B1D36] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8">
         {mode === 'magic_door' && !selectedKid && (
@@ -2750,6 +2937,30 @@ export default function App() {
               }
             }}
             onSignOutLinkedKid={() => void signOutCloud()}
+            activeFestival={activeHomeFestival}
+            activeFestivalTheme={activeFestivalTheme}
+            festivalSwitcherChoice={effectiveFestivalChoice}
+            isFestivalPreview={
+              homeFestivalPreview !== null &&
+              homeFestivalPreview !== (state.settings.activeFestivalOverride ?? 'auto')
+            }
+            onChangeFestivalPreview={(choice) =>
+              setHomeFestivalPreview(
+                choice === (state.settings.activeFestivalOverride ?? 'auto')
+                  ? null
+                  : choice
+              )
+            }
+            onSaveFestivalHouseWide={(choice) => {
+              setHomeFestivalPreview(null);
+              commitStateChange(
+                (prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, activeFestivalOverride: choice },
+                }),
+                'Update Home Festival Theme'
+              );
+            }}
           />
         )}
 
@@ -3117,6 +3328,7 @@ export default function App() {
             isExternalTenant={Boolean(activeTenant)}
             orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
             onResetAllKidsPenalties={handleResetAllKidsPenalties}
+            onResetAllKidsStarsToZero={handleResetAllKidsStarsToZero}
             onAddWeeklyActivityLog={handleAddWeeklyActivityLog}
             onDeleteWeeklyActivityLog={handleDeleteWeeklyActivityLog}
             onClearWeeklyActivityLogs={handleClearWeeklyActivityLogs}
@@ -3197,12 +3409,24 @@ export default function App() {
             cloudSyncing={cloudSyncing}
             isCloudAuthorizedForVotes={Boolean(
               cloudUser &&
-                ((activeTenant && activeTenant.ownerUid === cloudUser.uid) ||
-                  (!activeTenant && isMasterAdminEmail(cloudUser.email)) ||
+                (isAuthorizedFoundationUser(cloudUser, state.settings, activeTenant) ||
                   linkedKidSession)
             )}
             onRefreshPolls={handleRefreshSecretPolls}
-            onConnectCloud={signInWithGoogleCloud}
+            onConnectCloud={async () => {
+              try {
+                await signInWithGoogleCloud();
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                setCloudSyncError(msg);
+                showAlert({
+                  icon: '⚠️',
+                  title: lang === 'th' ? 'เข้าสู่ระบบคลาวด์ไม่สำเร็จ' : 'Cloud Sign-In Failed',
+                  message: msg,
+                  tone: 'pink',
+                });
+              }
+            }}
             onCastSecretVote={handleCastSecretVote}
             onShowAlert={showAlert}
             onBackHome={() => {
@@ -3289,12 +3513,30 @@ export default function App() {
               orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
               now={now}
               lang={lang}
+              enableSelfieCheckIn0008={Boolean(state.settings.enableSelfieCheckIn0008)}
               onNavigateMode={(targetMode) => {
                 setSelectedKidId(null);
                 setManualTimestampCamOpen(false);
                 setMode(targetMode);
               }}
-              onOpenTimestampCamera={() => setManualTimestampCamOpen(true)}
+              onOpenTimestampCamera={() => {
+                if (!state.settings.enableSelfieCheckIn0008) {
+                  showAlert({
+                    icon: '🔒',
+                    title:
+                      lang === 'th'
+                        ? 'ระบบเซลฟี่เช็คอิน (0008) ปิดอยู่ค่ะ'
+                        : 'Selfie Check-In (0008) is Locked',
+                    message:
+                      lang === 'th'
+                        ? 'ผู้สร้างยังไม่ได้กดสั่งอนุญาตให้เปิดใช้งานรหัส 0008 ในขณะนี้ค่ะ\nกรุณาให้ผู้สร้างเปิดสวิตช์ในหน้าโหมดผู้สร้างก่อนใช้งานนะคะ'
+                        : 'Creator has not enabled Selfie Check-In (0008) yet.',
+                    tone: 'pink',
+                  });
+                  return;
+                }
+                setManualTimestampCamOpen(true);
+              }}
               onBackHome={() => {
                 setManualTimestampCamOpen(false);
                 setMode('magic_door');
@@ -3302,8 +3544,9 @@ export default function App() {
               }}
             />
             <TimestampCameraModal
-              open={manualTimestampCamOpen}
+              open={manualTimestampCamOpen && Boolean(state.settings.enableSelfieCheckIn0008)}
               kids={state.members.filter((m) => m.role === 'kid')}
+              kidsWithoutPhoneIds={state.settings.kidsWithoutPhoneIds ?? []}
               staffPins={Array.from(
                 new Set([
                   ...state.members
@@ -3460,6 +3703,49 @@ export default function App() {
         lang={lang}
         onClose={() => setAlertPayload(null)}
       />
+
+      {/* Safe new-tab Google OAuth launcher when running inside an iframe */}
+      {pendingOAuthUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="max-w-md w-full rounded-3xl border-2 border-[#B3E0DF] bg-white p-6 shadow-xl text-center space-y-4">
+            <div className="text-4xl">🔐</div>
+            <h3 className="text-lg font-extrabold text-[#3D322C]">
+              {lang === 'th'
+                ? 'เปิดหน้าต่าง Google เพื่อยืนยันตัวตน'
+                : 'Complete Google Sign-In in New Tab'}
+            </h3>
+            <p className="text-xs sm:text-sm text-[#5C4E46] leading-relaxed">
+              {lang === 'th'
+                ? 'เนื่องจากแอปกำลังทำงานในกรอบแสดงผล Google จึงต้องยืนยันตัวตนในแท็บใหม่ เมื่อเลือกอีเมลเสร็จแล้ว กลับมาที่หน้านี้ระบบจะเชื่อมต่อฐานข้อมูล Supabase ให้อัตโนมัติค่ะ'
+                : 'Because this preview runs inside a frame, Google sign-in opens in a new tab. Once you sign in, return here and Supabase will sync automatically.'}
+            </p>
+            <div className="flex flex-col gap-2.5 pt-1">
+              <a
+                href={pendingOAuthUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  window.setTimeout(() => emitPendingOAuthUrl(null), 800);
+                }}
+                className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-2xl border-2 border-[#67B7B3] bg-[#D4F0F0] hover:bg-[#BCE7E7] px-5 py-2.5 text-sm font-extrabold text-[#1D5452] shadow-sm transition-colors"
+              >
+                🔑 {lang === 'th' ? 'คลิกเพื่อเข้าสู่ระบบ Google ในแท็บใหม่' : 'Continue to Google Sign-In'}
+              </a>
+              <button
+                type="button"
+                onClick={() => emitPendingOAuthUrl(null)}
+                className="min-h-[38px] rounded-xl border border-[#EBD8C3] bg-[#FFFDF9] hover:bg-[#FAF1E4] px-4 py-1.5 text-xs font-bold text-[#7B695F] cursor-pointer"
+              >
+                {lang === 'th' ? 'ยกเลิก' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

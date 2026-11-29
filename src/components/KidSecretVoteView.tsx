@@ -53,6 +53,7 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
   const sortedPolls = useMemo(() => {
     return [...polls].sort((a, b) => {
       if (a.closed !== b.closed) return a.closed ? 1 : -1;
+      if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [polls]);
@@ -314,12 +315,23 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
             return (
               <div
                 key={poll.id}
-                className="rounded-[24px] border-2 border-[#EBD8C3] bg-white p-5 space-y-3 pastel-shadow"
+                className={`rounded-[24px] border-2 p-5 space-y-3 pastel-shadow ${
+                  poll.isUrgent && !poll.closed
+                    ? 'border-[#F3B7C0] bg-gradient-to-br from-[#FFF9FA] to-[#FFFDF9]'
+                    : 'border-[#EBD8C3] bg-white'
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1">
-                    <div className="font-extrabold text-base text-[#3D322C]">
-                      {poll.question}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {poll.isUrgent && (
+                        <span className="rounded-lg bg-[#DC2626] px-2 py-0.5 text-[11px] font-extrabold text-white">
+                          🚨 {lang === 'th' ? 'โหวตด่วน' : 'URGENT'}
+                        </span>
+                      )}
+                      <div className="font-extrabold text-base text-[#3D322C]">
+                        {poll.question}
+                      </div>
                     </div>
                     <div className="text-[11px] text-[#7B695F]">
                       {lang === 'th' ? 'ตั้งโดย' : 'By'} {poll.authorName} ·{' '}
@@ -345,6 +357,12 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
                       : '🟢 Open'}
                   </span>
                 </div>
+
+                {poll.agreementRules && (
+                  <div className="rounded-2xl border border-[#F3D9B1] bg-[#FFF8EB] px-4 py-3 text-xs sm:text-[13px] font-semibold text-[#5E3A08] whitespace-pre-line leading-relaxed">
+                    {poll.agreementRules}
+                  </div>
+                )}
 
                 {showResults ? (
                   <div className="space-y-2 pt-1">
@@ -424,7 +442,14 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
                       }}
                       className="w-full min-h-[46px] rounded-2xl bg-[#3D322C] hover:bg-[#2A221E] disabled:bg-[#C9BEB5] text-white font-bold text-sm cursor-pointer mt-1"
                     >
-                      🗳️ {lang === 'th' ? 'ยืนยันโหวต (ความลับ)' : 'Submit Secret Vote'}
+                      🗳️{' '}
+                      {poll.agreementRules
+                        ? lang === 'th'
+                          ? 'ยินยอมรับผล & ยืนยันโหวต (ความลับ)'
+                          : 'Agree to Rules & Submit Vote'
+                        : lang === 'th'
+                        ? 'ยืนยันโหวต (ความลับ)'
+                        : 'Submit Secret Vote'}
                     </button>
                   </div>
                 ) : (

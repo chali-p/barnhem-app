@@ -97,11 +97,11 @@ export const FridayBalloonBanner: React.FC<FridayBalloonBannerProps> = ({
   const heading =
     variant === 'return_home'
       ? lang === 'th'
-        ? '🎈 ยินดีต้อนรับกลับบ้าน! คืนวันศุกร์ Free Day สุดพิเศษ'
-        : '🎈 Welcome Home! Special Friday Free Day'
+        ? '🎈 ยินดีต้อนรับกลับบ้าน! คืนวันเสาร์ Free Day สุดพิเศษ'
+        : '🎈 Welcome Home! Special Saturday Free Day'
       : lang === 'th'
-      ? '🎈 วันศุกร์ Free Day คืนพิเศษ!'
-      : '🎈 Special Friday Free Day Night!';
+      ? '🎈 วันเสาร์ Free Day คืนพิเศษ!'
+      : '🎈 Special Saturday Free Day Night!';
 
   const sevenElevenLine =
     lang === 'th'
@@ -110,23 +110,23 @@ export const FridayBalloonBanner: React.FC<FridayBalloonBannerProps> = ({
 
   const scheduleLine1 =
     lang === 'th'
-      ? 'กลับบ้าน & เก็บมือถือ 15:00–18:00 น. · มารับมือถือ 18:15–22:45 น. · คืนวันศุกร์ไม่ต้องเก็บมือถือ'
-      : 'Return home & store phone 15:00–18:00 · Pick up phone 18:15–22:45 · Keep phone tonight';
+      ? 'เก็บมือถือบ่ายวันหยุด 13:45–14:00 น. · ทำภารกิจเสร็จ/รับมือถือ 18:15–20:00 น. · คืนวันเสาร์ไม่ต้องเก็บมือถือ'
+      : 'Store phone 13:45–14:00 · Pick up phone 18:15–20:00 · Keep phone tonight';
 
   const scheduleLine2 =
     lang === 'th'
-      ? 'วันเสาร์เปิดตื่น 08:15–08:35 น. (อนุโลมได้ไม่เกิน 1 นาที / ถึง 08:36 น.)'
-      : 'Saturday check-in opens 08:15–08:35 (1-min grace to 08:36)';
+      ? 'วันอาทิตย์เปิดตื่น: เด็กโต 08:15–08:31 น. · เด็กเล็ก 08:35–08:40 น.'
+      : 'Sunday check-in: Older 08:15–08:31 · Younger 08:35–08:40';
 
   const alarmNotice =
     lang === 'th'
-      ? '⏰ ทุกคนที่มีโทรศัพท์จะต้องตั้งปลุกก่อนเวลาเผื่อเดินมาเช็คอินด้วยนะเด็กๆ'
-      : '⏰ Everyone with a phone must set an alarm early enough to walk over and check in, kids!';
+      ? '⏰ เด็กโตทุกคนที่มีโทรศัพท์จะต้องตั้งนาฬิกาปลุกด้วยตนเอง เพื่อตื่นมาเช็คอินในเช้าวันอาทิตย์นะคะ'
+      : '⏰ Older kids with phones must set an alarm themselves to wake up and check in on Sunday morning!';
 
   const holidayPenaltyNotice =
     lang === 'th'
-      ? '⚠️ วันเสาร์กดเลือกชื่อตัวเองได้เลย ไม่ต้องใส่รหัส · เกิน 08:36 น. บทลงโทษตามที่ตัวเองโหวตขึ้นโชว์ที่หน้าจออัตโนมัติ'
-      : '⚠️ Saturday: tap your own name directly without a PIN · Past 08:36 automatically shows your voted penalty.';
+      ? '⚠️ วันอาทิตย์กดเลือกชื่อตัวเองได้เลย ไม่ต้องใส่รหัส · ตื่นสายเด็กโตงดใช้มือถือ 18:15–22:45 น. วันเสาร์ 1 วัน / เด็กเล็กงดสั่งเซเว่น'
+      : '⚠️ Sunday: tap your own name directly without PIN · Late older kids: no phone 18:15–22:45 (Sat 1 day); younger: no 7-Eleven.';
 
   return (
     <section

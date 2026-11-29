@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { uploadImageToSupabaseStorage } from '../services/supabaseStorage';
 import {
   Language,
   LostFoundItem,
@@ -169,7 +170,7 @@ export const KidLostFoundView: React.FC<KidLostFoundViewProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSubmitPost = (e: React.FormEvent) => {
+  const handleSubmitPost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifiedMember) {
       onShowAlert({
@@ -201,13 +202,27 @@ export const KidLostFoundView: React.FC<KidLostFoundViewProps> = ({
         ? `น้อง${verifiedMember.nickname}`
         : verifiedMember.nickname;
 
+    let finalPhoto = lfPhotoBase64;
+    let uploadErr: string | undefined;
+    if (lfPhotoBase64) {
+      const uploadRes = await uploadImageToSupabaseStorage(
+        lfPhotoBase64,
+        'lost_found',
+        `lf_${verifiedMember.id}`
+      );
+      finalPhoto = uploadRes.publicUrl;
+      if (!uploadRes.uploadedToStorage) {
+        uploadErr = uploadRes.error;
+      }
+    }
+
     onAddLostFound({
       id: `lf_${Date.now()}`,
       title: lfTitle.trim(),
       description: lfDesc.trim() || '-',
       locationFound: lfLocation.trim() || 'บ้าน Barnhem',
       status: lfStatus,
-      photoBase64: lfPhotoBase64,
+      photoBase64: finalPhoto,
       postedByName: posterName,
       postedByRole: verifiedMember.role,
       createdAt: now.toISOString(),
@@ -217,6 +232,16 @@ export const KidLostFoundView: React.FC<KidLostFoundViewProps> = ({
     setLfLocation('');
     setLfDesc('');
     setLfPhotoBase64(undefined);
+
+    if (uploadErr) {
+      onShowAlert({
+        icon: '⚠️',
+        title: lang === 'th' ? 'อัปโหลดรูปเข้า Storage ไม่สำเร็จ (บันทึกข้อมูลข้อความไว้แล้ว)' : 'Storage Upload Failed',
+        message: uploadErr,
+        tone: 'pink',
+      });
+      return;
+    }
 
     onShowAlert({
       icon: lfStatus === 'found' ? '🎁✨' : '❓📢',

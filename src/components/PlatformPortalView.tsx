@@ -1,6 +1,5 @@
-import { User } from 'firebase/auth';
 import React, { useEffect, useMemo, useState } from 'react';
-import { signInWithGoogleCloud, signOutCloud } from '../firebase';
+import { CloudUser, signInWithGoogleCloud, signOutCloud } from '../supabase';
 import {
   deleteRegistrationByAdmin,
   RegistrationFormInput,
@@ -10,7 +9,7 @@ import {
   subscribeMyRegistration,
   updateMyRegistrationDetails,
 } from '../services/platformRegistrations';
-import { MASTER_ADMIN_EMAIL } from '../services/firestoreSync';
+import { MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
 import {
   AUTOMATION_ADDON_OPTIONS,
   getOrganizationPreset,
@@ -45,7 +44,7 @@ import {
 } from './OrgStorageGuideCard';
 
 interface AdminRegistrationsPanelProps {
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   lang: Language;
   onShowAlert: (payload: ModalAlertPayload) => void;
 }
@@ -465,7 +464,7 @@ export const AdminRegistrationsPanel: React.FC<AdminRegistrationsPanelProps> = (
 };
 
 interface PlatformPortalViewProps {
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   lang: Language;
   activeTenant: ActiveTenantContext | null;
   appState?: AppState;

@@ -1,15 +1,4 @@
-import { User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-} from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { CloudUser, supabase } from '../supabase';
 import {
   AutomationAddonId,
   OrganizationPresetId,
@@ -17,22 +6,18 @@ import {
   RegistrationApplicationType,
   RegistrationStatus,
 } from '../types/barnhem';
+import { TABLE_BARNHEM_SETTINGS } from './supabaseSync';
 
-function toIsoString(val: unknown): string {
-  if (val instanceof Timestamp) {
-    return val.toDate().toISOString();
-  }
-  if (typeof val === 'string') return val;
-  return new Date().toISOString();
-}
+const REG_PREFIX = 'registration__';
 
 function clampStr(val: string, maxLen: number): string {
   return val.trim().slice(0, maxLen);
 }
 
-function mapDocToRegistration(raw: Record<string, unknown>, docId: string): PlatformRegistration {
+function mapRowToRegistration(raw: Record<string, unknown>, rowId: string): PlatformRegistration {
+  const uid = typeof raw.uid === 'string' ? raw.uid : rowId.replace(REG_PREFIX, '');
   return {
-    uid: typeof raw.uid === 'string' ? raw.uid : docId,
+    uid,
     email: typeof raw.email === 'string' ? raw.email : '',
     applicantName: typeof raw.applicantName === 'string' ? raw.applicantName : '',
     nickname: typeof raw.nickname === 'string' ? raw.nickname : '',
@@ -55,10 +40,10 @@ function mapDocToRegistration(raw: Record<string, unknown>, docId: string): Plat
         ? raw.status
         : 'pending',
     assignedOrgId:
-      typeof raw.assignedOrgId === 'string' ? raw.assignedOrgId : `org_${docId}`,
+      typeof raw.assignedOrgId === 'string' ? raw.assignedOrgId : `org_${uid}`,
     adminNote: typeof raw.adminNote === 'string' ? raw.adminNote : '',
-    createdAt: toIsoString(raw.createdAt),
-    updatedAt: toIsoString(raw.updatedAt),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
   };
 }
 
@@ -66,41 +51,66 @@ export function subscribeMyRegistration(
   uid: string,
   onUpdate: (reg: PlatformRegistration | null) => void
 ): () => void {
-  const path = `registrations/${uid}`;
-  return onSnapshot(
-    doc(db, 'registrations', uid),
-    (snap) => {
-      if (!snap.exists()) {
-        onUpdate(null);
-        return;
-      }
-      onUpdate(mapDocToRegistration(snap.data() as Record<string, unknown>, snap.id));
-    },
-    (err) => {
-      handleFirestoreError(err, OperationType.GET, path);
+  if (!supabase) {
+    onUpdate(null);
+    return () => {};
+  }
+  let cancelled = false;
+  const rowId = `${REG_PREFIX}${uid}`;
+
+  const load = async () => {
+    if (!supabase || cancelled) return;
+    const { data, error } = await supabase
+      .from(TABLE_BARNHEM_SETTINGS)
+      .select('id, data, updated_at')
+      .eq('id', rowId)
+      .maybeSingle();
+    if (cancelled) return;
+    if (error || !data) {
+      onUpdate(null);
+      return;
     }
-  );
+    const payload = ((data.data as Record<string, unknown>)?.payload ?? data.data ?? {}) as Record<string, unknown>;
+    onUpdate(mapRowToRegistration(payload, data.id as string));
+  };
+
+  void load();
+  return () => {
+    cancelled = true;
+  };
 }
 
 export function subscribeAllRegistrationsForAdmin(
   onUpdate: (regs: PlatformRegistration[]) => void
 ): () => void {
-  return onSnapshot(
-    collection(db, 'registrations'),
-    (snap) => {
-      const list: PlatformRegistration[] = [];
-      snap.forEach((docSnap) => {
-        list.push(
-          mapDocToRegistration(docSnap.data() as Record<string, unknown>, docSnap.id)
-        );
-      });
-      list.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-      onUpdate(list);
-    },
-    (err) => {
-      handleFirestoreError(err, OperationType.LIST, 'registrations');
+  if (!supabase) {
+    onUpdate([]);
+    return () => {};
+  }
+  let cancelled = false;
+  const load = async () => {
+    if (!supabase || cancelled) return;
+    const { data, error } = await supabase
+      .from(TABLE_BARNHEM_SETTINGS)
+      .select('id, data, updated_at')
+      .like('id', `${REG_PREFIX}%`);
+    if (cancelled) return;
+    if (error || !data) {
+      onUpdate([]);
+      return;
     }
-  );
+    const list = data.map((row) => {
+      const payload = ((row.data as Record<string, unknown>)?.payload ?? row.data ?? {}) as Record<string, unknown>;
+      return mapRowToRegistration(payload, row.id as string);
+    });
+    list.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+    onUpdate(list);
+  };
+
+  void load();
+  return () => {
+    cancelled = true;
+  };
 }
 
 export interface RegistrationFormInput {
@@ -116,13 +126,13 @@ export interface RegistrationFormInput {
 }
 
 export async function submitPlatformRegistration(
-  user: User,
+  user: CloudUser,
   input: RegistrationFormInput
 ): Promise<void> {
-  if (!user.email) {
-    throw new Error('Verified email address is required.');
-  }
-  const path = `registrations/${user.uid}`;
+  if (!supabase) throw new Error('Supabase is not configured.');
+  if (!user.email) throw new Error('Verified email address is required.');
+  const rowId = `${REG_PREFIX}${user.uid}`;
+  const nowIso = new Date().toISOString();
   const payload = {
     uid: user.uid,
     email: clampStr(user.email, 200),
@@ -140,40 +150,54 @@ export async function submitPlatformRegistration(
     status: 'pending' as const,
     assignedOrgId: `org_${user.uid}`.slice(0, 128),
     adminNote: '',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
   };
 
-  try {
-    await setDoc(doc(db, 'registrations', user.uid), payload);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+  const { error } = await supabase.from(TABLE_BARNHEM_SETTINGS).insert({
+    id: rowId,
+    data: { recordType: 'registration', payload },
+    created_by: user.id,
+    updated_by: user.id,
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function updateMyRegistrationDetails(
   uid: string,
   input: RegistrationFormInput
 ): Promise<void> {
-  const path = `registrations/${uid}`;
-  try {
-    await updateDoc(doc(db, 'registrations', uid), {
-      applicantName: clampStr(input.applicantName, 120),
-      nickname: clampStr(input.nickname, 64),
-      organizationName: clampStr(input.organizationName, 140),
-      applicationType: input.applicationType,
-      ...(input.organizationPreset ? { organizationPreset: input.organizationPreset } : {}),
-      ...(Array.isArray(input.automationAddons)
-        ? { automationAddons: input.automationAddons.slice(0, 10) }
-        : {}),
-      contactInfo: clampStr(input.contactInfo, 160),
-      experienceOrSize: clampStr(input.experienceOrSize, 240),
-      notes: clampStr(input.notes, 600),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const rowId = `${REG_PREFIX}${uid}`;
+  const { data: existing, error: selErr } = await supabase
+    .from(TABLE_BARNHEM_SETTINGS)
+    .select('id, data')
+    .eq('id', rowId)
+    .single();
+  if (selErr) throw new Error(selErr.message);
+
+  const prevPayload = ((existing?.data as Record<string, unknown>)?.payload ?? {}) as Record<string, unknown>;
+  const nextPayload = {
+    ...prevPayload,
+    applicantName: clampStr(input.applicantName, 120),
+    nickname: clampStr(input.nickname, 64),
+    organizationName: clampStr(input.organizationName, 140),
+    applicationType: input.applicationType,
+    ...(input.organizationPreset ? { organizationPreset: input.organizationPreset } : {}),
+    ...(Array.isArray(input.automationAddons)
+      ? { automationAddons: input.automationAddons.slice(0, 10) }
+      : {}),
+    contactInfo: clampStr(input.contactInfo, 160),
+    experienceOrSize: clampStr(input.experienceOrSize, 240),
+    notes: clampStr(input.notes, 600),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const { error } = await supabase
+    .from(TABLE_BARNHEM_SETTINGS)
+    .update({ data: { recordType: 'registration', payload: nextPayload } })
+    .eq('id', rowId);
+  if (error) throw new Error(error.message);
 }
 
 export async function reviewRegistrationByAdmin(
@@ -184,24 +208,36 @@ export async function reviewRegistrationByAdmin(
     adminNote: string;
   }
 ): Promise<void> {
-  const path = `registrations/${uid}`;
-  try {
-    await updateDoc(doc(db, 'registrations', uid), {
-      status: params.status,
-      assignedOrgId: clampStr(params.assignedOrgId || `org_${uid}`, 128),
-      adminNote: clampStr(params.adminNote, 500),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const rowId = `${REG_PREFIX}${uid}`;
+  const { data: existing, error: selErr } = await supabase
+    .from(TABLE_BARNHEM_SETTINGS)
+    .select('id, data')
+    .eq('id', rowId)
+    .single();
+  if (selErr) throw new Error(selErr.message);
+
+  const prevPayload = ((existing?.data as Record<string, unknown>)?.payload ?? {}) as Record<string, unknown>;
+  const nextPayload = {
+    ...prevPayload,
+    status: params.status,
+    assignedOrgId: clampStr(params.assignedOrgId || `org_${uid}`, 128),
+    adminNote: clampStr(params.adminNote, 500),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const { error } = await supabase
+    .from(TABLE_BARNHEM_SETTINGS)
+    .update({ data: { recordType: 'registration', payload: nextPayload } })
+    .eq('id', rowId);
+  if (error) throw new Error(error.message);
 }
 
 export async function deleteRegistrationByAdmin(uid: string): Promise<void> {
-  const path = `registrations/${uid}`;
-  try {
-    await deleteDoc(doc(db, 'registrations', uid));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, path);
-  }
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase
+    .from(TABLE_BARNHEM_SETTINGS)
+    .delete()
+    .eq('id', `${REG_PREFIX}${uid}`);
+  if (error) throw new Error(error.message);
 }

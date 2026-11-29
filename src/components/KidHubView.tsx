@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COVER_SCENES } from '../data/initialData';
-import { signInWithGoogleCloud } from '../firebase';
+import { signInWithGoogleCloud } from '../supabase';
 import {
   Announcement,
   AppSettings,
@@ -2874,19 +2874,19 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
               </span>
               <div className="min-w-0">
                 <div className="text-sm sm:text-base font-extrabold text-[#19534B] leading-tight truncate">
-                  {now.getDay() === 5
+                  {now.getDay() === 6
                     ? lang === 'th'
-                      ? 'กลับบ้านและเก็บโทรศัพท์มือถือ'
-                      : 'Return Home & Store Phone'
+                      ? 'เก็บมือถือบ่ายวันหยุด (Free Day)'
+                      : 'Store Phone (Saturday Free Day)'
                     : lang === 'th'
                     ? 'กลับบ้าน'
                     : 'Return Home'}
                 </div>
                 <p className="text-[11px] font-medium text-[#326E65] mt-0.5 truncate">
-                  {now.getDay() === 5
+                  {now.getDay() === 6
                     ? lang === 'th'
-                      ? '🎈 Free Day 15:00–18:00 น. · สั่งเซเว่นได้นะคะ!'
-                      : '🎈 Free Day 15:00–18:00 · 7-Eleven orders open!'
+                      ? '🎈 วันเสาร์ Free Day 13:45–14:00 น. · สั่งเซเว่นได้นะคะ!'
+                      : '🎈 Saturday Free Day 13:45–14:00 · 7-Eleven orders open!'
                     : kid.group === 1
                     ? lang === 'th'
                       ? 'เช็คสุขภาพ · ถ่ายรูป & Speedy Ninja'
@@ -2913,11 +2913,11 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-white border border-[#DDD3F2] flex items-center justify-center text-xl sm:text-2xl shrink-0">
-                {now.getDay() === 5 ? '📱' : '✍️'}
+                {now.getDay() === 6 ? '📱' : '✍️'}
               </span>
               <div className="min-w-0">
                 <div className="text-sm sm:text-base font-extrabold text-[#3E2B63] leading-tight truncate">
-                  {now.getDay() === 5
+                  {now.getDay() === 6
                     ? lang === 'th'
                       ? 'มารับโทรศัพท์มือถือ'
                       : 'Pick Up Mobile Phone'
@@ -2926,10 +2926,10 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     : 'Homework'}
                 </div>
                 <p className="text-[11px] font-medium text-[#5B4782] mt-0.5 truncate">
-                  {now.getDay() === 5
+                  {now.getDay() === 6
                     ? lang === 'th'
-                      ? 'Free Day 18:15–22:45 น. · คืนศุกร์ไม่ต้องเก็บมือถือ'
-                      : 'Free Day 18:15–22:45 · Keep phone tonight'
+                      ? 'Free Day 18:15–20:00 น. · คืนเสาร์ไม่ต้องเก็บมือถือ'
+                      : 'Free Day 18:15–20:00 · Keep phone tonight'
                     : kid.group === 1
                     ? lang === 'th'
                       ? 'เรียนเสริม ขออนุญาต & ด่านบอส'
@@ -2944,7 +2944,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                 </p>
               </div>
             </div>
-            {(now.getDay() === 5
+            {(now.getDay() === 6
               ? kid.daily.eveningPhoneUnlocked
               : kid.daily.bossStageUnlocked || kid.daily.phoneReturnedChecked) && (
               <span className="text-sm font-extrabold text-[#2F685E] shrink-0">✓</span>
@@ -4296,7 +4296,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
 
               return (
                 <div className="space-y-4">
-                  {now.getDay() === 5 ? (
+                  {now.getDay() === 6 ? (
                     <div className="space-y-3">
                       <FridayBalloonBanner lang={lang} variant="menu" />
 
@@ -4305,8 +4305,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                           <div className="font-extrabold text-[#114A42]">
                             📱{' '}
                             {lang === 'th'
-                              ? 'มารับโทรศัพท์มือถือ (วันศุกร์ Free Day · 18:15–22:45 น.)'
-                              : 'Pick Up Mobile Phone (Friday Free Day · 18:15–22:45)'}
+                              ? 'มารับโทรศัพท์มือถือ (วันเสาร์ Free Day · 18:15–20:00 น.)'
+                              : 'Pick Up Mobile Phone (Saturday Free Day · 18:15–20:00)'}
                           </div>
                           <span className="text-xs font-bold text-[#2D6A60] tabular-nums">
                             {formatDigitalClock(now)} น.
@@ -4314,13 +4314,13 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                         </div>
                         <p className="text-xs text-[#2E5D55] leading-relaxed">
                           {lang === 'th'
-                            ? 'คืนวันศุกร์เป็นวันฟรีเดย์ น้องไม่ต้องเก็บมือถือคืนเข้าตู้ค่ะ! เช้าวันเสาร์ระบบเปิด 08:15–08:35 น. (อนุโลมได้ไม่เกิน 1 นาที / ถึง 08:36 น. · กดชื่อตัวเองได้เลย ห้ามกดแทนเพื่อน · เกิน 08:36 น. ลงโทษตามที่ตัวเองโหวต)'
-                            : 'Friday night is Free Day — you keep your phone overnight! Saturday wake-up check-in opens 08:15–08:35 (grace to 08:36, direct self-tap; past 08:36 per your vote).'}
+                            ? 'คืนวันเสาร์เป็นวันฟรีเดย์ น้องไม่ต้องเก็บมือถือคืนเข้าตู้ค่ะ! เช้าวันอาทิตย์เด็กโตเปิดตื่น 08:15–08:31 น. · เด็กเล็ก 08:35–08:40 น. (กดชื่อตัวเองได้เลย ห้ามกดแทนเพื่อน)'
+                            : 'Saturday night is Free Day — you keep your phone overnight! Sunday wake-up check-in: Older 08:15–08:31 · Younger 08:35–08:40 (direct self-tap, never tap for a friend).'}
                         </p>
                         <p className="text-xs font-extrabold text-[#8A3B12] leading-snug">
                           {lang === 'th'
-                            ? '⏰ ทุกคนที่มีโทรศัพท์จะต้องตั้งปลุกก่อนเวลาเผื่อเดินมาเช็คอินด้วยนะเด็กๆ'
-                            : '⏰ Everyone with a phone must set an alarm early enough to walk over and check in, kids!'}
+                            ? '⏰ เด็กโตทุกคนที่มีโทรศัพท์จะต้องตั้งนาฬิกาปลุกด้วยตนเองเพื่อตื่นมาเช็คอินในเช้าวันอาทิตย์ด้วยนะเด็กๆ'
+                            : '⏰ Older kids with phones must set an alarm themselves to wake up and check in on Sunday morning, kids!'}
                         </p>
 
                         {!kidHasPhone ? (
@@ -4334,8 +4334,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                           <div className="rounded-xl border border-[#8FD4C6] bg-white px-3.5 py-2.5 text-xs font-extrabold text-[#114A42]">
                             ✅{' '}
                             {lang === 'th'
-                              ? 'มารับโทรศัพท์มือถือวันศุกร์ Free Day เรียบร้อยแล้ว! คืนนี้ไม่ต้องเก็บมือถือค่ะ'
-                              : 'Picked up phone for Friday Free Day! Keep your phone tonight.'}
+                              ? 'มารับโทรศัพท์มือถือวันเสาร์ Free Day เรียบร้อยแล้ว! คืนนี้ไม่ต้องเก็บมือถือค่ะ'
+                              : 'Picked up phone for Saturday Free Day! Keep your phone tonight.'}
                           </div>
                         ) : isHomeActionOpenAt('evening_uniform_phone', now, settings) ? (
                           <button
@@ -4350,7 +4350,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                                 isSickToday
                               );
                               if (res.updatedKid) {
-                                onUpdateKid(kid.id, () => res.updatedKid!, 'Friday Free Day Phone Pickup');
+                                onUpdateKid(kid.id, () => res.updatedKid!, 'Saturday Free Day Phone Pickup');
                               }
                               onShowAlert({
                                 icon: res.emoji,
@@ -4364,8 +4364,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                             <span>
                               📱{' '}
                               {lang === 'th'
-                                ? 'มารับโทรศัพท์มือถือ (18:15–22:45 น.)'
-                                : 'Pick Up Mobile Phone (18:15–22:45)'}
+                                ? 'มารับโทรศัพท์มือถือ (18:15–20:00 น.)'
+                                : 'Pick Up Mobile Phone (18:15–20:00)'}
                             </span>
                             <span className="text-xs font-bold opacity-90">+10 ⭐</span>
                           </button>
@@ -4373,8 +4373,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                           <div className="rounded-xl border border-dashed border-[#A7D9CF] bg-white/80 px-3.5 py-2.5 text-xs font-semibold text-[#4B7069]">
                             ⏰{' '}
                             {lang === 'th'
-                              ? 'ปุ่มมารับโทรศัพท์มือถือวันศุกร์ Free Day เปิดให้กดเฉพาะเวลา 18:15–22:45 น. ค่ะ'
-                              : 'Friday Free Day phone pickup opens during 18:15–22:45.'}
+                              ? 'ปุ่มมารับโทรศัพท์มือถือวันเสาร์ Free Day เปิดให้กดเฉพาะเวลา 18:15–20:00 น. ค่ะ'
+                              : 'Saturday Free Day phone pickup opens during 18:15–20:00.'}
                           </div>
                         )}
                       </div>
@@ -5027,7 +5027,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     )}
                     {kid.penalty.fridayFreeDayDeductedCount > 0 && (
                       <div>
-                        🗓️ {lang === 'th' ? `หักสิทธิ์ Free Day วันศุกร์สะสม ${kid.penalty.fridayFreeDayDeductedCount} วัน` : `Friday Free Day deducted: ${kid.penalty.fridayFreeDayDeductedCount}`}
+                        🗓️ {lang === 'th' ? `หักสิทธิ์ Free Day วันเสาร์สะสม ${kid.penalty.fridayFreeDayDeductedCount} วัน` : `Saturday Free Day deducted: ${kid.penalty.fridayFreeDayDeductedCount}`}
                       </div>
                     )}
                   </div>
@@ -6300,10 +6300,21 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     return (
                       <div
                         key={poll.id}
-                        className="rounded-2xl border-2 border-[#DCEEF8] bg-white p-4 space-y-3"
+                        className={`rounded-2xl border-2 p-4 space-y-3 ${
+                          poll.isUrgent && !poll.closed
+                            ? 'border-[#F3B7C0] bg-[#FFF9FA]'
+                            : 'border-[#DCEEF8] bg-white'
+                        }`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="font-bold text-base text-[#3D322C]">{poll.question}</div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {poll.isUrgent && (
+                              <span className="rounded-lg bg-[#DC2626] px-2 py-0.5 text-[11px] font-extrabold text-white">
+                                🚨 {lang === 'th' ? 'โหวตด่วน' : 'URGENT'}
+                              </span>
+                            )}
+                            <div className="font-bold text-base text-[#3D322C]">{poll.question}</div>
+                          </div>
                           <span className="text-xs font-semibold text-[#6E5C52] tabular-nums">
                             {hasVoted
                               ? lang === 'th'
@@ -6318,6 +6329,12 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                               : 'Open'}
                           </span>
                         </div>
+
+                        {poll.agreementRules && (
+                          <div className="rounded-xl border border-[#F3D9B1] bg-[#FFF8EB] px-3.5 py-2.5 text-xs font-semibold text-[#5E3A08] whitespace-pre-line leading-relaxed">
+                            {poll.agreementRules}
+                          </div>
+                        )}
 
                         {hasVoted || poll.closed ? (
                           <div className="space-y-2">

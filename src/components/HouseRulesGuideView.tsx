@@ -531,7 +531,7 @@ export const HouseRulesGuideView: React.FC<HouseRulesGuideViewProps> = ({
                   <p className="font-bold text-[#3D322C]">
                     {lang === 'th'
                       ? '• เด็กโต/พี่ใหญ่: งดฟรีเดย์ 1 วัน'
-                      : '• Older/Senior: Deduct 1 Friday Free Day'}
+                      : '• Older/Senior: Deduct 1 Saturday Free Day'}
                   </p>
                   <p className="font-bold text-[#92400E]">
                     {lang === 'th'

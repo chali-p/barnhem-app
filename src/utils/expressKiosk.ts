@@ -1058,8 +1058,8 @@ export const PENALTY_PRESET_OPTIONS: PenaltyPresetOption[] = [
   {
     id: 'deduct_free_day',
     emoji: '🗓️',
-    labelTh: 'หักสิทธิ์ Free Day วันศุกร์',
-    labelEn: 'Deduct Friday Free Day Privilege',
+    labelTh: 'หักสิทธิ์ Free Day วันเสาร์',
+    labelEn: 'Deduct Saturday Free Day Privilege',
     defaultNoteTh: 'หัก Free Day 1 วัน',
     defaultNoteEn: 'Deduct 1 Free Day',
   },
@@ -1170,6 +1170,9 @@ export interface SaturdayPollPenaltyResolution {
 export function isSaturdayLatePenaltyPollQuestion(question: string): boolean {
   const q = question.trim();
   if (!q) return false;
+  if (q.includes('เลือกวันฟรีเดย์') || q.includes('ตั้งนาฬิกาปลุก')) {
+    return false;
+  }
   return (
     q.includes('ตื่นสาย') ||
     (q.includes('บทลงโทษ') && (q.includes('เสาร์') || q.includes('วันหยุด')))
@@ -1279,9 +1282,9 @@ export function classifySaturdayPollOption(label: string): WeekendLatePenaltyPre
 
 export function findSaturdayLatePenaltyPoll(polls?: SecretPoll[]): SecretPoll | null {
   if (!Array.isArray(polls) || polls.length === 0) return null;
-  const sorted = [...polls].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  );
+  const sorted = [...polls]
+    .filter((p) => p.id !== 'poll_urgent_freeday_sunday_rules_v1' && !p.question.includes('เลือกวันฟรีเดย์'))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   return (
     sorted.find(
       (p) => p.question.includes('ตื่นสาย') && p.question.includes('เสาร์')
@@ -1777,14 +1780,19 @@ export function getDefaultCoreCommandDaySchedule(
         includePublicHoliday: true,
       };
     case 'evening_unlock_cartoon':
-    case 'night_homework_permission':
-    case 'night_return_phone':
-    case 'daily_penalty':
       return {
         scope: 'custom_days',
-        daysOfWeek: [0, 1, 2, 3, 4, 6],
+        daysOfWeek: [1, 2, 3, 4],
+        includePublicHoliday: false,
+      };
+    case 'night_homework_permission':
+    case 'night_return_phone':
+      return {
+        scope: 'custom_days',
+        daysOfWeek: [0, 1, 2, 3, 4, 5],
         includePublicHoliday: true,
       };
+    case 'daily_penalty':
     case 'morning_school':
     case 'afternoon_home':
     case 'evening_uniform_phone':
@@ -1843,7 +1851,7 @@ export function doesDayScheduleMatchDate(
     case 'school_days':
       return day >= 1 && day <= 5 && !isHol;
     case 'friday_freeday':
-      return day === 5 && !isHol;
+      return day === 6;
     case 'weekends_holidays':
       return isWeekend || isHol;
     case 'custom_days': {
@@ -1873,9 +1881,9 @@ export function doesDayScheduleAppearInZone(
     return false;
   }
   if (zone === 'friday') {
-    if (schedule.scope === 'school_days' || schedule.scope === 'friday_freeday') return true;
+    if (schedule.scope === 'friday_freeday' || schedule.scope === 'weekends_holidays') return true;
     if (schedule.scope === 'custom_days') {
-      return (schedule.daysOfWeek ?? []).includes(5);
+      return (schedule.daysOfWeek ?? []).includes(6);
     }
     return false;
   }
@@ -1899,7 +1907,7 @@ export function getPrimaryCommandZone(
   const hasSchoolDays = days.some((d) => d >= 1 && d <= 5);
   const hasHoliday = Boolean(schedule.includePublicHoliday) || days.includes(0) || days.includes(6);
   if (hasSchoolDays && hasHoliday) return 'everyday';
-  if (days.length === 1 && days[0] === 5 && !hasHoliday) return 'friday';
+  if (days.length === 1 && days[0] === 6 && !hasHoliday) return 'friday';
   if (hasHoliday && !hasSchoolDays) return 'holiday';
   return 'school';
 }
@@ -1946,7 +1954,7 @@ export function formatCommandDayScheduleBadge(
   if (norm.scope === 'friday_freeday') {
     return {
       icon: '🎈',
-      label: lang === 'th' ? 'วันศุกร์ Free Day' : 'Friday Free Day',
+      label: lang === 'th' ? 'วันเสาร์ Free Day' : 'Saturday Free Day',
       toneClass: 'bg-[#FFF0F6] border-[#F4C2D7] text-[#8E1B4C]',
     };
   }
@@ -1991,7 +1999,7 @@ export function getEffectiveHomeQuickActions(
   const curfewHHMM = minsToHHMM(getEffectiveHomeworkCurfewMins(settings));
   const day = now?.getDay();
   const isHolidayToday = now ? isPublicHoliday(now, Boolean(settings?.isPublicHolidayToday)) : false;
-  const isFridayFreeDay = day === 5 && !includeHidden;
+  const isSaturdayFreeDay = day === 6 && !includeHidden;
   const isSaturdayMorning = day === 6 && !includeHidden;
   const isSundayMorning = day === 0 && !isHolidayToday && !includeHidden;
   const isWeekendDay = isSaturdayMorning || isSundayMorning;
@@ -2007,21 +2015,17 @@ export function getEffectiveHomeQuickActions(
       ? 'No Free Day 1 day (Younger: No 7-Eleven)'
       : 'No phone 18:30–22:45 (Younger: No 7-Eleven)';
 
-  const fridayHiddenIds = new Set<HomeQuickActionId>([
-    'evening_computer_homework',
+  const saturdayFreeDayHiddenIds = new Set<HomeQuickActionId>([
+    'morning_phone_pickup',
+    'morning_breakfast',
     'evening_unlock_cartoon',
     'night_homework_permission',
     'night_return_phone',
-    'daily_penalty',
-  ]);
-  const saturdayHiddenIds = new Set<HomeQuickActionId>([
-    'morning_phone_pickup',
-    'morning_breakfast',
-    'evening_computer_homework',
   ]);
   const sundayHiddenIds = new Set<HomeQuickActionId>([
     'morning_phone_pickup',
     'morning_breakfast',
+    'evening_unlock_cartoon',
   ]);
 
   const baseList = HOME_QUICK_ACTIONS.filter((a) => {
@@ -2030,8 +2034,7 @@ export function getEffectiveHomeQuickActions(
     if (ovSchedule) {
       return doesDayScheduleMatchDate(ovSchedule, now, isHolidayToday);
     }
-    if (isFridayFreeDay && fridayHiddenIds.has(a.id)) return false;
-    if (isSaturdayMorning && saturdayHiddenIds.has(a.id)) return false;
+    if (isSaturdayFreeDay && saturdayFreeDayHiddenIds.has(a.id)) return false;
     if (isSundayMorning && sundayHiddenIds.has(a.id)) return false;
     if (
       isHolidayToday &&
@@ -2097,37 +2100,35 @@ export function getEffectiveHomeQuickActions(
     let enabled = ov?.enabled !== undefined ? Boolean(ov.enabled) : action.enabled;
     let hidden = ov?.hidden !== undefined ? Boolean(ov.hidden) : action.hidden;
 
-    // Legacy Friday/Weekend automatic labels & schedules apply ONLY when the Creator has not
+    // Legacy Weekend/Free Day automatic labels & schedules apply ONLY when the Creator has not
     // explicitly configured a custom daySchedule or titleTh for that core button.
     const hasExplicitUserConfig = Boolean(ov && (ov.daySchedule || ov.titleTh));
 
-    if (!hasExplicitUserConfig && isFridayFreeDay) {
-      if (action.id === 'afternoon_home') {
-        startMins = 15 * 60;
-        endMins = 18 * 60;
-        deadlineMins = 18 * 60;
-        earlyGraceMins = 15;
-        penaltyPreset = 'no_fine_zero_stars';
-        titleTh = 'กลับบ้านและเก็บโทรศัพท์มือถือ';
-        titleEn = 'Return Home & Store Phone';
-        descriptionTh =
-          'วันศุกร์ Free Day · กลับบ้าน เปลี่ยนชุด และเก็บโทรศัพท์มือถือ 15:00–18:00 น. (วันนี้สั่งเซเว่นได้นะคะ)';
-        descriptionEn =
-          'Friday Free Day · Return home and store mobile phone 15:00–18:00 (7-Eleven orders available today!)';
-      } else if (action.id === 'evening_uniform_phone') {
-        emoji = '📱';
-        startMins = 18 * 60 + 15;
-        endMins = 22 * 60 + 45;
-        deadlineMins = 22 * 60 + 45;
-        earlyGraceMins = 0;
-        penaltyPreset = 'no_fine_zero_stars';
-        titleTh = 'มารับโทรศัพท์มือถือ';
-        titleEn = 'Pick Up Mobile Phone';
-        descriptionTh =
-          'วันศุกร์ Free Day · มารับโทรศัพท์มือถือ 18:15–22:45 น. · คืนวันศุกร์ไม่ต้องเก็บมือถือค่ะ (ตื่นเช็คอินเช้าวันเสาร์ 08:15–08:35 น. อนุโลมไม่เกิน 1 นาที / ถึง 08:36 น. · กดชื่อตัวเองได้เลย ห้ามกดแทนเพื่อน)\nทุกคนที่มีโทรศัพท์จะต้องตั้งปลุกก่อนเวลาเผื่อเดินมาเช็คอินด้วยนะเด็กๆ';
-        descriptionEn =
-          'Friday Free Day · Pick up phone 18:15–22:45 · Keep phone tonight (Saturday check-in 08:15–08:35, 1-min grace to 08:36 — tap your own name without PIN, never tap for a friend). Everyone with a phone must set an alarm ahead of time to walk over and check in!';
-      }
+    if (!hasExplicitUserConfig && isSaturdayFreeDay && action.id === 'afternoon_home') {
+      startMins = 13 * 60 + 45;
+      endMins = 14 * 60;
+      deadlineMins = 14 * 60;
+      earlyGraceMins = 0;
+      penaltyPreset = 'no_fine_zero_stars';
+      titleTh = 'เก็บมือถือบ่ายวันหยุด (เสาร์ Free Day)';
+      titleEn = 'Holiday Phone Storage (Saturday Free Day)';
+      descriptionTh =
+        'วันเสาร์ Free Day · เก็บมือถือ 13:45–14:00 น. (วันนี้สั่งเซเว่นได้นะคะ) · รับมือถือเย็น 18:15–20:00 น.';
+      descriptionEn =
+        'Saturday Free Day · Store mobile phone 13:45–14:00 (7-Eleven orders available today!) · Evening pickup 18:15–20:00.';
+    } else if (!hasExplicitUserConfig && isSaturdayFreeDay && action.id === 'evening_uniform_phone') {
+      emoji = '📱';
+      startMins = 18 * 60 + 15;
+      endMins = 20 * 60;
+      deadlineMins = 20 * 60;
+      earlyGraceMins = 0;
+      penaltyPreset = 'no_fine_zero_stars';
+      titleTh = 'ทำภารกิจเสร็จ/รับมือถือ (เสาร์ Free Day)';
+      titleEn = 'Pick Up Mobile Phone (Saturday Free Day)';
+      descriptionTh =
+        'วันเสาร์ Free Day · มารับโทรศัพท์มือถือ 18:15–20:00 น. · คืนวันเสาร์ไม่ต้องเก็บมือถือค่ะ (เช้าวันอาทิตย์เด็กโตตื่นเช็คอิน 08:15–08:31 น. / เด็กเล็ก 08:35–08:40 น.)';
+      descriptionEn =
+        'Saturday Free Day · Pick up phone 18:15–20:00 · Keep phone tonight (Sunday wake-up check-in: Older 08:15–08:31 / Younger 08:35–08:40).';
     } else if (!hasExplicitUserConfig && isWeekendOrHolidayMorning && action.id === 'morning_school') {
       emoji = isHolidayToday && !isSaturdayMorning && !isSundayMorning ? '🎉' : '☀️';
       enabled = true;
@@ -3253,22 +3254,22 @@ export function evaluateOneTapHomeAction(
         },
       }
     );
-    const isFridayFreeDay = now.getDay() === 5;
+    const isSaturdayFreeDay = now.getDay() === 6;
     return {
       success: true,
-      emoji: isFridayFreeDay ? '🎈📱' : kid.group === 1 ? '🥷🏡' : '🏡✨',
+      emoji: isSaturdayFreeDay ? '🎈📱' : kid.group === 1 ? '🥷🏡' : '🏡✨',
       starsDelta: totalStars,
-      bannerTitle: isFridayFreeDay
+      bannerTitle: isSaturdayFreeDay
         ? lang === 'th'
           ? `น้อง${kid.nickname} กลับบ้านและเก็บโทรศัพท์มือถือเรียบร้อย! ${totalStars > 0 ? `+${totalStars} ⭐` : ''}`
           : `${kid.nickname} Home & Phone Stored! ${totalStars > 0 ? `+${totalStars} ⭐` : ''}`
         : lang === 'th'
         ? `น้อง${kid.nickname} กลับบ้านแล้ว! ${totalStars > 0 ? `+${totalStars} ⭐` : ''}`
         : `${kid.nickname} Back Home! ${totalStars > 0 ? `+${totalStars} ⭐` : ''}`,
-      bannerSubtitle: isFridayFreeDay
+      bannerSubtitle: isSaturdayFreeDay
         ? lang === 'th'
-          ? '🎈 คืนวันศุกร์ Free Day: วันนี้สามารถสั่งเซเว่นได้นะคะ! และมารับมือถือได้เวลา 18:15–22:45 น.'
-          : '🎈 Friday Free Day: 7-Eleven orders are available today! Pick up phone 18:15–22:45.'
+          ? '🎈 วันเสาร์ Free Day: วันนี้สามารถสั่งเซเว่นได้นะคะ! และมารับมือถือได้เวลา 18:15–20:00 น.'
+          : '🎈 Saturday Free Day: 7-Eleven orders are available today! Pick up phone 18:15–20:00.'
         : lang === 'th'
         ? kid.group === 1
           ? 'เปลี่ยนเป็นชุดอยู่บ้านและเริ่มภารกิจ Speedy Ninja 20 นาที!'
@@ -3394,22 +3395,22 @@ export function evaluateOneTapHomeAction(
         },
       }
     );
-    const isFridayFreeDay = now.getDay() === 5;
+    const isSaturdayFreeDay = now.getDay() === 6;
     return {
       success: true,
-      emoji: isFridayFreeDay ? '🎈📱✨' : '👔📱✨',
+      emoji: isSaturdayFreeDay ? '🎈📱✨' : '👔📱✨',
       starsDelta: stars,
-      bannerTitle: isFridayFreeDay
+      bannerTitle: isSaturdayFreeDay
         ? lang === 'th'
           ? `น้อง${kid.nickname} มารับโทรศัพท์มือถือสำเร็จ!${stars > 0 ? ` +${stars} ⭐` : ''}`
           : `${kid.nickname} Picked Up Phone!${stars > 0 ? ` +${stars} ⭐` : ''}`
         : lang === 'th'
         ? `น้อง${kid.nickname} ตรวจชุด & รับมือถือสำเร็จ! +${stars} ⭐`
         : `${kid.nickname} Uniform OK & Phone Released! +${stars} ⭐`,
-      bannerSubtitle: isFridayFreeDay
+      bannerSubtitle: isSaturdayFreeDay
         ? lang === 'th'
-          ? 'คืนวันศุกร์ Free Day ไม่ต้องเก็บมือถือค่ะ · วันเสาร์เปิดตื่น 08:15–08:35 น. (อนุโลมไม่เกิน 1 นาที / ถึง 08:36 น.) กดชื่อตัวเองได้เลย ห้ามกดแทนเพื่อน\nทุกคนที่มีโทรศัพท์จะต้องตั้งปลุกก่อนเวลาเผื่อเดินมาเช็คอินด้วยนะเด็กๆ'
-          : 'Friday Free Day: Keep your phone tonight · Saturday check-in opens 08:15–08:35 (1-min grace to 08:36) — tap your own name without PIN, never tap for a friend.\nEveryone with a phone must set an alarm ahead of time to walk over and check in!'
+          ? 'คืนวันเสาร์ Free Day ไม่ต้องเก็บมือถือค่ะ · วันอาทิตย์เปิดตื่นเด็กโต 08:15–08:31 น. / เด็กเล็ก 08:35–08:40 น. กดชื่อตัวเองได้เลย ห้ามกดแทนเพื่อน\nทุกคนที่มีโทรศัพท์จะต้องตั้งนาฬิกาปลุกด้วยตนเองเพื่อตื่นมาเช็คอินด้วยนะเด็กๆ'
+          : 'Saturday Free Day: Keep your phone tonight · Sunday check-in: Older 08:15–08:31 / Younger 08:35–08:40 — tap your own name without PIN, never tap for a friend.\nEveryone with a phone must set an alarm ahead of time to walk over and check in!'
         : lang === 'th'
         ? 'ตรวจชุดนักเรียนเรียบร้อย และบันทึกขอรับโทรศัพท์มือถือรอบค่ำแล้วค่ะ'
         : 'Uniform checked and evening phone released!',

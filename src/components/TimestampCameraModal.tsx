@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { uploadImageToSupabaseStorage } from '../services/supabaseStorage';
 import { Language, Member, ModalAlertPayload, ReturnHomePhoto } from '../types/barnhem';
 import {
   formatPinAttemptsHint,
@@ -20,16 +21,19 @@ export interface TimestampActivityOption {
 }
 
 export const TIMESTAMP_ACTIVITIES: TimestampActivityOption[] = [
-  { id: 'visitor_checkin', emoji: '📦', labelTh: 'บุคคลภายนอก / ติดต่อ / ส่งของ', labelEn: 'Visitor / Delivery' },
+  { id: 'selfie_checkin', emoji: '🤳', labelTh: 'เซลฟี่เช็คอิน (ผู้มีมือถือ)', labelEn: 'Mobile Selfie Check-In' },
   { id: 'return_home', emoji: '🏡', labelTh: 'มาถึง / กลับถึงบ้าน', labelEn: 'Arrived Home' },
   { id: 'morning_school', emoji: '🎒', labelTh: 'ไปโรงเรียน', labelEn: 'Going to School' },
   { id: 'uniform_check', emoji: '👕', labelTh: 'ตรวจชุด / เก็บมือถือ', labelEn: 'Uniform & Phone Check' },
   { id: 'general_checkin', emoji: '📌', labelTh: 'เช็คอินทั่วไป', labelEn: 'General Check-In' },
 ];
 
+type SelfieCompressionPreset = 'compact' | 'standard';
+
 interface TimestampCameraModalProps {
   open: boolean;
   kids: Member[];
+  kidsWithoutPhoneIds?: string[];
   staffPins: string[];
   now: Date;
   lang: Language;
@@ -49,6 +53,7 @@ interface TimestampCameraModalProps {
 export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
   open,
   kids,
+  kidsWithoutPhoneIds = [],
   staffPins,
   now,
   lang,
@@ -72,11 +77,11 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
 
   const [groupFilter, setGroupFilter] = useState<0 | 1 | 2 | 3>(0);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
-  const [customPersonName, setCustomPersonName] = useState('');
-  const [activityId, setActivityId] = useState<string>('visitor_checkin');
+  const [activityId, setActivityId] = useState<string>('selfie_checkin');
   const [customNote, setCustomNote] = useState('');
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
-  const [mirrorPreview, setMirrorPreview] = useState(false);
+  const [compressionPreset, setCompressionPreset] = useState<SelfieCompressionPreset>('compact');
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('user');
+  const [mirrorPreview, setMirrorPreview] = useState(true);
   const [camActive, setCamActive] = useState(false);
   const [camLoading, setCamLoading] = useState(false);
   const [camError, setCamError] = useState<string | null>(null);
@@ -84,6 +89,9 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
   const [capturedPreview, setCapturedPreview] = useState<{
     dataUrl: string;
     capturedAtIso: string;
+    compressedKb: number;
+    originalKb: number;
+    preset: SelfieCompressionPreset;
   } | null>(null);
   const [liveTick, setLiveTick] = useState<Date>(() => new Date());
   const [lightboxPhoto, setLightboxPhoto] = useState<ReturnHomePhoto | null>(null);
@@ -188,14 +196,35 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
     };
   }, [open, activeTab, capturedPreview, facingMode, staffCreatorUnlocked, startCamera, stopCamera]);
 
+  const withoutPhoneSet = useMemo(
+    () => new Set(kidsWithoutPhoneIds),
+    [kidsWithoutPhoneIds]
+  );
+
+  const phoneEligibleKids = useMemo(
+    () => kids.filter((k) => !withoutPhoneSet.has(k.id)),
+    [kids, withoutPhoneSet]
+  );
+
+  const excludedNoPhoneKids = useMemo(
+    () => kids.filter((k) => withoutPhoneSet.has(k.id)),
+    [kids, withoutPhoneSet]
+  );
+
   const filteredKids = useMemo(() => {
-    return kids.filter((k) => groupFilter === 0 || k.group === groupFilter);
-  }, [kids, groupFilter]);
+    return phoneEligibleKids.filter((k) => groupFilter === 0 || k.group === groupFilter);
+  }, [phoneEligibleKids, groupFilter]);
 
   const selectedKid = useMemo(
-    () => kids.find((k) => k.id === selectedSubjectId) ?? null,
-    [kids, selectedSubjectId]
+    () => phoneEligibleKids.find((k) => k.id === selectedSubjectId) ?? null,
+    [phoneEligibleKids, selectedSubjectId]
   );
+
+  useEffect(() => {
+    if (selectedSubjectId && !phoneEligibleKids.some((k) => k.id === selectedSubjectId)) {
+      setSelectedSubjectId('');
+    }
+  }, [phoneEligibleKids, selectedSubjectId]);
 
   const selectedActivity = useMemo(
     () => TIMESTAMP_ACTIVITIES.find((a) => a.id === activityId) ?? TIMESTAMP_ACTIVITIES[0],
@@ -203,14 +232,9 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
   );
 
   const resolvedPersonName = useMemo(() => {
-    const typed = customPersonName.trim();
-    if (typed) return typed;
     if (selectedKid) return `${selectedKid.emoji} น้อง${selectedKid.nickname}`;
-    if (selectedSubjectId === 'house_general') {
-      return lang === 'th' ? '🏡 พี่เลี้ยง / ภาพรวมบ้าน' : '🏡 House / Staff';
-    }
     return '';
-  }, [customPersonName, selectedKid, selectedSubjectId, lang]);
+  }, [selectedKid]);
 
   const effectiveTimestampDate = useMemo(() => {
     return now && Math.abs(now.getTime() - Date.now()) > 120_000 ? now : liveTick;
@@ -219,12 +243,17 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
   const burnTimestampOntoCanvas = (
     drawImageFn: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
     srcW: number,
-    srcH: number
+    srcH: number,
+    rawFileKb?: number
   ) => {
     const captureMoment =
       now && Math.abs(now.getTime() - Date.now()) > 120_000 ? now : new Date();
-    const targetW = Math.min(720, Math.max(320, srcW));
-    const targetH = Math.max(240, Math.round((srcH / srcW) * targetW));
+    const maxDim = compressionPreset === 'compact' ? 640 : 840;
+    const safeW = Math.max(1, srcW);
+    const safeH = Math.max(1, srcH);
+    const scale = Math.min(1, maxDim / Math.max(safeW, safeH));
+    const targetW = Math.max(280, Math.round(safeW * scale));
+    const targetH = Math.max(210, Math.round(safeH * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
@@ -254,7 +283,7 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
     ctx.fillText(topLabel, targetW - topBoxW - 12 + topPadX, 29);
 
     // Bottom measured dark timestamp bar
-    const barH = Math.max(76, Math.round(targetH * 0.2));
+    const barH = Math.max(72, Math.round(targetH * 0.2));
     const barTop = targetH - barH;
     const grad = ctx.createLinearGradient(0, barTop - 14, 0, targetH);
     grad.addColorStop(0, 'rgba(20, 17, 15, 0)');
@@ -266,20 +295,20 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
     ctx.fillStyle = '#F5C469';
     ctx.fillRect(0, barTop, targetW, 2);
 
-    const padX = 16;
+    const padX = 14;
     const actText = `${selectedActivity.emoji} ${
       lang === 'th' ? selectedActivity.labelTh : selectedActivity.labelEn
     }`;
     const subjectText =
-      resolvedPersonName || (lang === 'th' ? '👤 ผู้เช็คอินหน้าบ้าน' : '👤 Front Door Check-In');
+      resolvedPersonName || (lang === 'th' ? '📱 ผู้มีมือถือ (เช็คอิน)' : '📱 Mobile Selfie Check-In');
     const cleanNote = customNote.trim();
 
-    const clockFontSize = Math.max(17, Math.round(barH * 0.28));
+    const clockFontSize = Math.max(15, Math.round(barH * 0.27));
     ctx.font = `bold ${clockFontSize}px sans-serif`;
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(`${timeStr} น.  ·  ${dateStr}`, padX, barTop + Math.round(barH * 0.34));
 
-    const subFontSize = Math.max(13, Math.round(barH * 0.21));
+    const subFontSize = Math.max(12, Math.round(barH * 0.2));
     ctx.font = `bold ${subFontSize}px sans-serif`;
     ctx.fillStyle = '#FDE68A';
     const row2Text = `${subjectText}  ·  ${actText}${cleanNote ? ` — ${cleanNote}` : ''}`;
@@ -289,21 +318,37 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
     ctx.font = `${metaFontSize}px sans-serif`;
     ctx.fillStyle = '#D6CCC2';
     const isoStamp = captureMoment.toISOString();
-    const subjectIdTag = selectedKid
-      ? selectedKid.id.toUpperCase()
-      : selectedSubjectId === 'house_general'
-      ? 'HOUSE'
-      : 'VISITOR';
+    const subjectIdTag = selectedKid ? selectedKid.id.toUpperCase() : 'PHONE_USER';
     ctx.fillText(
-      `TIMESTAMP CHECK-IN · ${orgName} · ${subjectIdTag} · ${isoStamp}`,
+      `SELFIE CHECK-IN 0008 · ${orgName} · ${subjectIdTag} · ${isoStamp}`,
       padX,
       barTop + Math.round(barH * 0.87),
       targetW - padX * 2
     );
 
+    const estimateKb = (uri: string) => Math.max(1, Math.round((uri.length * 0.75) / 1024));
+    let quality = compressionPreset === 'compact' ? 0.62 : 0.74;
+    const targetMaxKb = compressionPreset === 'compact' ? 85 : 140;
+    const minQuality = compressionPreset === 'compact' ? 0.34 : 0.44;
+    let dataUrl = canvas.toDataURL('image/jpeg', quality);
+    let compressedKb = estimateKb(dataUrl);
+    while (compressedKb > targetMaxKb && quality > minQuality) {
+      quality = Number((quality - 0.08).toFixed(2));
+      dataUrl = canvas.toDataURL('image/jpeg', quality);
+      compressedKb = estimateKb(dataUrl);
+    }
+
+    const originalKb =
+      rawFileKb && rawFileKb > 0
+        ? rawFileKb
+        : Math.max(compressedKb, Math.round((targetW * targetH * 1.4) / 1024));
+
     setCapturedPreview({
-      dataUrl: canvas.toDataURL('image/jpeg', 0.72),
+      dataUrl,
       capturedAtIso: isoStamp,
+      compressedKb,
+      originalKb,
+      preset: compressionPreset,
     });
     stopCamera();
   };
@@ -345,6 +390,7 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const rawFileKb = Math.max(1, Math.round(file.size / 1024));
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -353,8 +399,9 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
           (ctx, w, h) => {
             ctx.drawImage(img, 0, 0, w, h);
           },
-          img.width || 720,
-          img.height || 540
+          img.width || 640,
+          img.height || 480,
+          rawFileKb
         );
       };
       img.src = String(reader.result);
@@ -364,56 +411,51 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
 
   const handleSaveAndSendToSheet = async () => {
     if (!capturedPreview) return;
-    const typedName = customPersonName.trim();
-    if (!typedName && !selectedKid && selectedSubjectId !== 'house_general') {
+    if (!selectedKid) {
       onShowAlert({
-        icon: '👤',
-        title: lang === 'th' ? 'กรุณาระบุชื่อผู้เช็คอินก่อนบันทึก' : 'Enter or Select Name First',
+        icon: '📱',
+        title: lang === 'th' ? 'กรุณาเลือกชื่อน้องที่มีมือถือก่อนบันทึก' : 'Select Phone-Owning Member First',
         message:
           lang === 'th'
-            ? 'พิมพ์ชื่อผู้เช็คอิน (บุคคลภายนอก) หรือแตะเลือกชื่อสมาชิกด้านบนก่อนกดบันทึกค่ะ'
-            : 'Please type a name or select a member before saving.',
+            ? 'ระบบเซลฟี่เช็คอินสงวนสิทธิ์เฉพาะน้องที่มีมือถือ กรุณาแตะเลือกชื่อน้องด้านบนก่อนบันทึกค่ะ'
+            : 'Selfie Check-In is restricted to members with mobile phones. Please select a name above.',
         tone: 'yellow',
       });
       return;
     }
 
+    setSendingSheet(true);
+    const uploadRes = await uploadImageToSupabaseStorage(
+      capturedPreview.dataUrl,
+      'checkins',
+      `selfie_${selectedKid.id}`
+    );
+
     const dateKey = getDateKey(effectiveTimestampDate);
-    const displayName =
-      typedName ||
-      (selectedKid
-        ? selectedKid.nickname
-        : lang === 'th'
-        ? 'ภาพรวมบ้าน / พี่เลี้ยง'
-        : 'House / Staff');
     const photo: ReturnHomePhoto = {
       id: `tsc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      kidId: typedName
-        ? 'visitor_external'
-        : selectedKid
-        ? selectedKid.id
-        : 'house_general',
-      kidNickname: displayName,
+      kidId: selectedKid.id,
+      kidNickname: selectedKid.nickname,
       dateKey,
       capturedAt: capturedPreview.capturedAtIso,
-      imageBase64: capturedPreview.dataUrl,
+      imageBase64: uploadRes.publicUrl,
       driveFolderUrl: returnHomeDriveUrl,
       activityTag: selectedActivity.id,
       activityLabel: `${selectedActivity.emoji} ${
         lang === 'th' ? selectedActivity.labelTh : selectedActivity.labelEn
       }`,
       note: customNote.trim() || undefined,
+      compressedSizeKb: capturedPreview.compressedKb,
+      originalSizeKb: capturedPreview.originalKb,
     };
 
-    setSendingSheet(true);
     onSavePhoto(photo);
     const sentToSheet = await postTimestampPhotoToGoogleSheet(syncWebhookUrl, photo, orgName);
     setSendingSheet(false);
 
     setCapturedPreview(null);
     setCustomNote('');
-    if (!typedName) setSelectedSubjectId('');
-    setCustomPersonName('');
+    setSelectedSubjectId('');
 
     const timeLabel = new Date(photo.capturedAt).toLocaleTimeString('th-TH', {
       hour: '2-digit',
@@ -421,18 +463,28 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
       second: '2-digit',
     });
 
+    if (!uploadRes.uploadedToStorage && uploadRes.error) {
+      onShowAlert({
+        icon: '⚠️',
+        title: lang === 'th' ? 'อัปโหลดรูปเข้า Supabase Storage ไม่สำเร็จ' : 'Storage Upload Failed',
+        message: uploadRes.error,
+        tone: 'pink',
+      });
+      return;
+    }
+
     onShowAlert({
-      icon: sentToSheet ? '📸✅' : '📸💾',
+      icon: sentToSheet ? '🤳✅' : '🤳💾',
       title: sentToSheet
         ? lang === 'th'
-          ? 'บันทึกและส่งเข้า Google Sheet แล้ว!'
-          : 'Saved & Sent to Google Sheet!'
+          ? 'บันทึกภาพบีบอัดและส่งเข้า Google Sheet แล้ว!'
+          : 'Compressed Selfie Saved & Sent to Sheet!'
         : lang === 'th'
-        ? 'บันทึกภาพเช็คอินไทม์แสตมป์แล้ว!'
-        : 'Timestamp Photo Saved!',
+        ? 'บันทึกภาพเซลฟี่เช็คอิน (ไฟล์บีบอัด) แล้ว!'
+        : 'Compressed Selfie Check-In Saved!',
       message: sentToSheet
-        ? `${photo.kidNickname} · ${photo.activityLabel ?? ''} · ${timeLabel} น.\n(ส่งข้อมูลเข้าแท็บ TimestampCheckIns ใน Google Sheet เรียบร้อยค่ะ)`
-        : `${photo.kidNickname} · ${photo.activityLabel ?? ''} · ${timeLabel} น.\n(ยังไม่ได้ตั้งค่าลิงก์ Google Sheet Web App ในโหมดผู้สร้าง ข้อมูลจึงถูกบันทึกไว้ในระบบบ้านค่ะ)`,
+        ? `${photo.kidNickname} · ${photo.activityLabel ?? ''} · ${timeLabel} น. · 🗜️ ${capturedPreview.compressedKb} KB\n(ส่งข้อมูลเข้าแท็บ TimestampCheckIns ใน Google Sheet เรียบร้อยค่ะ)`
+        : `${photo.kidNickname} · ${photo.activityLabel ?? ''} · ${timeLabel} น. · 🗜️ ${capturedPreview.compressedKb} KB\n(บันทึกไฟล์บีบอัดขึ้น Supabase Storage เรียบร้อยค่ะ)`,
       tone: 'mint',
     });
   };
@@ -492,10 +544,13 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#EFE6DC]">
           <div className="min-w-0">
-            <h3 className="text-base sm:text-xl font-extrabold text-[#163B59] flex items-center gap-2">
-              <span>📸</span>
+            <h3 className="text-base sm:text-xl font-extrabold text-[#163B59] flex items-center gap-2 flex-wrap">
+              <span>🤳</span>
               <span className="truncate">
-                {lang === 'th' ? 'กล้องเช็คอินไทม์แสตมป์' : 'Timestamp Check-In Camera'}
+                {lang === 'th' ? 'ระบบเซลฟี่เช็คอิน (0008)' : 'Selfie Check-In Camera (0008)'}
+              </span>
+              <span className="rounded-lg bg-[#E4F1FB] border border-[#BEDBF0] px-2 py-0.5 text-[11px] font-extrabold text-[#163B59] whitespace-nowrap">
+                📱 {lang === 'th' ? `เฉพาะคนมีมือถือ (${phoneEligibleKids.length} คน)` : `Phone Owners (${phoneEligibleKids.length})`}
               </span>
             </h3>
             <p className="text-xs text-[#6E5C52] mt-0.5 tabular-nums">
@@ -513,7 +568,7 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
           </button>
         </div>
 
-        {/* Mode Tabs: Public Camera vs Staff/Creator-Only Logs & Google Sheet */}
+        {/* Mode Tabs: Selfie Camera (Phone Owners) vs Staff/Creator-Only Logs & Google Sheet */}
         <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-[#F3ECE4] border border-[#E5DAD0]">
           <button
             type="button"
@@ -524,7 +579,7 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                 : 'text-[#6E5C52] hover:text-[#3D322C]'
             }`}
           >
-            📷 {lang === 'th' ? 'กล้องถ่ายเช็คอิน (บุคคลทั่วไปใช้ได้)' : 'Check-In Camera'}
+            🤳 {lang === 'th' ? 'กล้องเซลฟี่เช็คอิน (เฉพาะคนมีมือถือ)' : 'Selfie Camera (Phone Owners)'}
           </button>
           <button
             type="button"
@@ -545,12 +600,15 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
         <div className="flex-1 overflow-y-auto space-y-4 pr-0.5">
           {activeTab === 'camera' && (
             <div className="space-y-4">
-              {/* Step 1: Person Name (External Visitor Input OR Quick Select) & Activity */}
+              {/* Step 1: Eligible Phone-Owning Kid Select & Activity */}
               <div className="rounded-2xl border border-[#E6DCD2] bg-white p-3.5 space-y-3">
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-extrabold text-[#3D322C]">
-                      1. {lang === 'th' ? 'ชื่อผู้เช็คอิน (พิมพ์ชื่อบุคคลภายนอก หรือเลือกสมาชิก)' : 'Check-In Person Name'}
+                      1.{' '}
+                      {lang === 'th'
+                        ? `เลือกชื่อผู้เช็คอิน (เฉพาะผู้ที่มีมือถือ ${phoneEligibleKids.length}/${kids.length} คน)`
+                        : `Select Member (Phone Owners Only: ${phoneEligibleKids.length}/${kids.length})`}
                     </label>
                     <div className="flex flex-wrap items-center gap-1">
                       {[
@@ -575,64 +633,50 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                     </div>
                   </div>
 
-                  <input
-                    type="text"
-                    value={customPersonName}
-                    maxLength={60}
-                    onChange={(e) => {
-                      setCustomPersonName(e.target.value);
-                      if (e.target.value.trim()) setSelectedSubjectId('');
-                    }}
-                    placeholder={
-                      lang === 'th'
-                        ? 'พิมพ์ชื่อบุคคลภายนอก / ผู้มาติดต่อ เช่น คุณสมชาย (หรือแตะเลือกชื่อด้านล่าง)'
-                        : 'Type visitor name (or select member below)...'
-                    }
-                    className="w-full min-h-[42px] rounded-xl border border-[#DFD2C3] bg-[#FFFDF9] px-3 py-2 text-xs sm:text-sm font-medium text-[#3D322C] focus:outline-none focus:ring-2 focus:ring-[#BEDBF0]"
-                  />
+                  {excludedNoPhoneKids.length > 0 && (
+                    <div className="rounded-xl border border-[#F3E2C7] bg-[#FFF9ED] px-3 py-1.5 text-[11px] font-bold text-[#7C5318]">
+                      📵{' '}
+                      {lang === 'th'
+                        ? `ซ่อนน้องที่ไม่มีมือถือ ${excludedNoPhoneKids.length} คน (${excludedNoPhoneKids
+                            .map((k) => k.nickname)
+                            .join(', ')}) — ระบบนี้สงวนสิทธิ์เฉพาะผู้มีมือถือค่ะ`
+                        : `Hidden ${excludedNoPhoneKids.length} member(s) without mobile phones.`}
+                    </div>
+                  )}
 
-                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto py-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedSubjectId('house_general');
-                        setCustomPersonName('');
-                      }}
-                      className={`min-h-[36px] rounded-xl border px-3 py-1 text-xs font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
-                        !customPersonName.trim() && selectedSubjectId === 'house_general'
-                          ? 'border-[#163B59] bg-[#163B59] text-white'
-                          : 'border-[#DCEEF8] bg-[#F5FAFF] hover:bg-[#E6F3FC] text-[#1E445C]'
-                      }`}
-                    >
-                      🏡 {lang === 'th' ? 'พี่เลี้ยง / ภาพรวมบ้าน' : 'House / Staff'}
-                    </button>
-                    {filteredKids.map((kid) => {
-                      const active = !customPersonName.trim() && selectedSubjectId === kid.id;
-                      return (
-                        <button
-                          key={kid.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedSubjectId(kid.id);
-                            setCustomPersonName('');
-                          }}
-                          className={`min-h-[36px] rounded-xl border px-3 py-1 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                            active
-                              ? 'border-[#163B59] bg-[#DCEEF8] text-[#163B59] font-extrabold'
-                              : 'border-[#E6DCD2] bg-[#FFFDF9] hover:bg-[#FAF3EC] text-[#3D322C]'
-                          }`}
-                        >
-                          {kid.emoji} {kid.nickname}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {filteredKids.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[#DFD2C3] bg-[#FAF6F0] px-3 py-3 text-center text-xs font-bold text-[#7B695F]">
+                      {lang === 'th'
+                        ? 'ไม่พบรายชื่อน้องที่มีมือถือในหมวดนี้ค่ะ (ตั้งค่ารายชื่อผู้มีมือถือได้ที่โหมดผู้สร้าง)'
+                        : 'No phone-owning members found in this group.'}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto py-0.5">
+                      {filteredKids.map((kid) => {
+                        const active = selectedSubjectId === kid.id;
+                        return (
+                          <button
+                            key={kid.id}
+                            type="button"
+                            onClick={() => setSelectedSubjectId(kid.id)}
+                            className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                              active
+                                ? 'border-[#163B59] bg-[#DCEEF8] text-[#163B59] font-extrabold shadow-2xs'
+                                : 'border-[#E6DCD2] bg-[#FFFDF9] hover:bg-[#FAF3EC] text-[#3D322C]'
+                            }`}
+                          >
+                            {kid.emoji} {kid.nickname}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Activity Type & Optional Note */}
-                <div className="pt-2 border-t border-[#F1EAE2] space-y-2">
+                {/* Activity Type, Compression Level & Optional Note */}
+                <div className="pt-2 border-t border-[#F1EAE2] space-y-2.5">
                   <div className="text-xs font-extrabold text-[#3D322C]">
-                    2. {lang === 'th' ? 'ประเภทการเช็คอิน & หมายเหตุ' : 'Check-In Activity & Note'}
+                    2. {lang === 'th' ? 'ประเภทการเช็คอิน · ขนาดไฟล์บีบอัด & หมายเหตุ' : 'Activity · File Compression & Note'}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {TIMESTAMP_ACTIVITIES.map((act) => {
@@ -653,6 +697,36 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                       );
                     })}
                   </div>
+
+                  {/* Image Compression Mode Selector */}
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#D4EDE6] bg-[#F2FBF8] px-2.5 py-2">
+                    <span className="text-[11px] font-extrabold text-[#114A42] mr-1">
+                      🗜️ {lang === 'th' ? 'บีบอัดไฟล์ภาพ:' : 'Compression:'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCompressionPreset('compact')}
+                      className={`min-h-[28px] rounded-lg px-2.5 py-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                        compressionPreset === 'compact'
+                          ? 'bg-[#114A42] text-white'
+                          : 'bg-white border border-[#BFE6DB] text-[#114A42] hover:bg-[#E4F7F1]'
+                      }`}
+                    >
+                      ⚡ {lang === 'th' ? 'บีบอัดพิเศษ (~50–85 KB · ส่งไว)' : 'Compact (~50–85 KB)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompressionPreset('standard')}
+                      className={`min-h-[28px] rounded-lg px-2.5 py-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                        compressionPreset === 'standard'
+                          ? 'bg-[#114A42] text-white'
+                          : 'bg-white border border-[#BFE6DB] text-[#114A42] hover:bg-[#E4F7F1]'
+                      }`}
+                    >
+                      📸 {lang === 'th' ? 'บีบอัดมาตรฐาน (~90–140 KB · ชัดขึ้น)' : 'Standard (~90–140 KB)'}
+                    </button>
+                  </div>
+
                   <input
                     type="text"
                     value={customNote}
@@ -660,7 +734,7 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                     onChange={(e) => setCustomNote(e.target.value)}
                     placeholder={
                       lang === 'th'
-                        ? 'หมายเหตุเพิ่มเติม (ถ้ามี) เช่น นำของมาบริจาค / ส่งเอกสาร / กลับถึงบ้าน'
+                        ? 'หมายเหตุเพิ่มเติม (ถ้ามี) เช่น กลับถึงบ้านแล้ว / รายงานตัววันหยุด'
                         : 'Optional note...'
                     }
                     className="w-full min-h-[40px] rounded-xl border border-[#DFD2C3] bg-[#FFFDF9] px-3 py-2 text-xs font-medium text-[#3D322C] focus:outline-none focus:ring-2 focus:ring-[#BEDBF0]"
@@ -671,11 +745,23 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
               {/* Step 2: Live Viewfinder OR Captured Preview */}
               {capturedPreview ? (
                 <div className="rounded-2xl border-2 border-[#8AD9CA] bg-white p-3.5 space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#114A42]">
-                    <span>✅ {lang === 'th' ? 'ภาพเช็คอินพร้อมไทม์แสตมป์' : 'Timestamped Photo Ready'}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-[#114A42]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>✅ {lang === 'th' ? 'ภาพเซลฟี่เช็คอินพร้อมไทม์แสตมป์' : 'Compressed Selfie Ready'}</span>
+                      <span className="rounded-lg bg-[#E4F7F1] border border-[#8AD9CA] px-2 py-0.5 text-[11px] font-extrabold text-[#0F4C42] tabular-nums">
+                        🗜️ {capturedPreview.compressedKb} KB
+                        {capturedPreview.originalKb > capturedPreview.compressedKb
+                          ? ` (-${Math.round(
+                              ((capturedPreview.originalKb - capturedPreview.compressedKb) /
+                                capturedPreview.originalKb) *
+                                100
+                            )}% จาก ${capturedPreview.originalKb} KB)`
+                          : ''}
+                      </span>
+                    </div>
                     <a
                       href={capturedPreview.dataUrl}
-                      download={`barnhem_checkin_${getDateKey(effectiveTimestampDate)}.jpg`}
+                      download={`barnhem_selfie_${getDateKey(effectiveTimestampDate)}.jpg`}
                       className="text-[#1D4ED8] hover:underline font-bold"
                     >
                       ⬇️ {lang === 'th' ? 'ดาวน์โหลด JPG' : 'Download JPG'}
@@ -697,11 +783,11 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                     >
                       {sendingSheet
                         ? lang === 'th'
-                          ? '⏳ กำลังบันทึก & ส่งเข้า Google Sheet...'
-                          : '⏳ Saving & Sending...'
+                          ? '⏳ กำลังส่งไฟล์บีบอัด & บันทึก...'
+                          : '⏳ Sending Compressed Photo...'
                         : lang === 'th'
-                        ? '💾 บันทึก & ส่งเข้า Google Sheet'
-                        : '💾 Save & Send to Google Sheet'}
+                        ? `💾 ส่งไฟล์บีบอัด (${capturedPreview.compressedKb} KB) & บันทึก`
+                        : `💾 Save Compressed (${capturedPreview.compressedKb} KB) & Send`}
                     </button>
                     <button
                       type="button"
@@ -812,7 +898,7 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                       <input
                         type="file"
                         accept="image/*"
-                        capture="environment"
+                        capture="user"
                         onChange={handleFileUpload}
                         className="hidden"
                       />
@@ -1034,9 +1120,16 @@ export const TimestampCameraModal: React.FC<TimestampCameraModalProps> = ({
                           </button>
                           <div className="p-3 space-y-2 text-xs">
                             <div className="min-w-0">
-                              <div className="font-extrabold text-[#3D322C] truncate">
-                                {photo.kidNickname}{' '}
-                                {photo.activityLabel ? `· ${photo.activityLabel}` : ''}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="font-extrabold text-[#3D322C] truncate">
+                                  {photo.kidNickname}{' '}
+                                  {photo.activityLabel ? `· ${photo.activityLabel}` : ''}
+                                </div>
+                                {photo.compressedSizeKb && (
+                                  <span className="rounded-md bg-[#E4F7F1] border border-[#BFE6DB] px-1.5 py-0.5 text-[10px] font-extrabold text-[#114A42] shrink-0 tabular-nums">
+                                    🗜️ {photo.compressedSizeKb} KB
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-[#6E5C52] tabular-nums truncate">
                                 ⏰ {timeStr} น.{photo.note ? ` · ${photo.note}` : ''}

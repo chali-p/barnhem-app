@@ -1,17 +1,17 @@
-import { User } from 'firebase/auth';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CORE_ROSTER_STAFF,
   getShiftCoverageAtDateTime,
   getStaffScheduleForDate,
 } from '../data/staffSchedule';
-import { signOutCloud } from '../firebase';
-import { isMasterAdminEmail, MASTER_ADMIN_EMAIL } from '../services/firestoreSync';
+import { CloudUser, signOutCloud } from '../supabase';
+import { isMasterAdminEmail, MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
 import {
   Announcement,
   AppState,
   CommandAccessRule,
   CustomQuickCommand,
+  FestivalId,
   Language,
   LinkedKidSession,
   Member,
@@ -23,6 +23,12 @@ import {
   TimedScheduleSlot,
   TrashDutyDayEntry,
 } from '../types/barnhem';
+import {
+  ActiveFestivalInfo,
+  getActiveFestival,
+  getNextUpcomingFestival,
+} from '../utils/festivalAndEvents';
+import { FestivalHomeTheme } from '../utils/festivalThemes';
 import {
   canKidUseCommand,
   compareLoginCommandsByTime,
@@ -86,6 +92,11 @@ import {
 } from '../utils/trashDuty';
 import { PinPadModal, QrScannerModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
+import {
+  FestivalHomeBanner,
+  FestivalSwitcherModal,
+  TeddyFestivalAccessory,
+} from './FestivalHomeDecor';
 import { FridayBalloonBanner } from './FridayBalloonBanner';
 import { HomeAnnouncementBox } from './HomeAnnouncementBox';
 import { HouseRulesGuideView } from './HouseRulesGuideView';
@@ -112,7 +123,7 @@ interface MagicDoorViewProps {
   themeOptions: ThemeSwatchOption[];
   onChangeTheme: (theme: PastelTheme) => void;
   appState: AppState;
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   cloudSyncError?: string | null;
   onForceSeedCloud: () => Promise<void>;
@@ -166,6 +177,12 @@ interface MagicDoorViewProps {
   linkedKidMember?: Member | null;
   onOpenLinkedKid?: () => void;
   onSignOutLinkedKid?: () => void;
+  activeFestival?: ActiveFestivalInfo | null;
+  activeFestivalTheme?: FestivalHomeTheme | null;
+  festivalSwitcherChoice?: FestivalId | 'auto' | 'none';
+  isFestivalPreview?: boolean;
+  onChangeFestivalPreview?: (choice: FestivalId | 'auto' | 'none') => void;
+  onSaveFestivalHouseWide?: (choice: FestivalId | 'auto' | 'none') => void;
 }
 
 export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
@@ -210,6 +227,12 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   linkedKidMember = null,
   onOpenLinkedKid,
   onSignOutLinkedKid,
+  activeFestival = null,
+  activeFestivalTheme = null,
+  festivalSwitcherChoice = 'auto',
+  isFestivalPreview = false,
+  onChangeFestivalPreview,
+  onSaveFestivalHouseWide,
 }) => {
   const [quickInput, setQuickInput] = useState('');
   const [showPinText, setShowPinText] = useState(false);
@@ -260,6 +283,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   const [trashPinInput, setTrashPinInput] = useState('');
   const [penaltyNoticePopup, setPenaltyNoticePopup] = useState<KioskPenaltyAlert | null>(null);
   const [timestampCamOpen, setTimestampCamOpen] = useState(false);
+  const [festivalSwitcherOpen, setFestivalSwitcherOpen] = useState(false);
   const cloudSyncSectionRef = useRef<HTMLDivElement | null>(null);
   const pinGuard = usePinGuard('magic_door');
   const staffBoardPinGuard = usePinGuard('magic_door_staff_board');
@@ -267,8 +291,19 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   const homeStaffWorkPinGuard = usePinGuard('magic_door_staff_work');
   const trashPinGuard = usePinGuard('magic_door_trash');
 
+  const allowedCloudEmails = Array.from(
+    new Set([
+      MASTER_ADMIN_EMAIL.toLowerCase(),
+      ...(appState.settings.allowedEmails ?? [])
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean),
+    ])
+  );
   const isCloudAccountAuthorized = Boolean(
-    cloudUser && (organizationName || isMasterAdminEmail(cloudUser.email))
+    cloudUser &&
+      (organizationName ||
+        isMasterAdminEmail(cloudUser.email) ||
+        allowedCloudEmails.includes((cloudUser.email ?? '').trim().toLowerCase()))
   );
   const isMainCloudSyncActive = Boolean(
     isCloudAccountAuthorized && !appState.settings.useOwnStorageOnly
@@ -587,8 +622,23 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
       return 'logged_in';
     }
     if (pin === TIMESTAMP_CAMERA_PIN) {
-      pinGuard.recordSuccess();
       setQuickInput('');
+      if (!appState.settings.enableSelfieCheckIn0008) {
+        onShowAlert({
+          icon: '🔒',
+          title:
+            lang === 'th'
+              ? 'ระบบเซลฟี่เช็คอิน (0008) ปิดอยู่ค่ะ'
+              : 'Selfie Check-In (0008) is Locked',
+          message:
+            lang === 'th'
+              ? 'ผู้สร้างยังไม่ได้กดสั่งอนุญาตให้เปิดใช้งานระบบเซลฟี่เช็คอิน (รหัส 0008) ในขณะนี้ค่ะ\nกรุณาให้ผู้สร้างกดเปิดสิทธิ์ในหน้าโหมดผู้สร้างก่อนใช้งานนะคะ'
+              : 'Creator has not enabled Selfie Check-In (0008) yet. Ask Creator to turn it ON in Creator Mode.',
+          tone: 'pink',
+        });
+        return 'logged_in';
+      }
+      pinGuard.recordSuccess();
       setTimestampCamOpen(true);
       return 'logged_in';
     }
@@ -742,16 +792,27 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 pt-2 sm:pt-6">
-      {now.getDay() === 5 && <FridayBalloonBanner lang={lang} variant="home" />}
+      {now.getDay() === 6 && <FridayBalloonBanner lang={lang} variant="home" />}
 
       {/* Main Hero Frame Card with Right Theme Swatch Strip */}
       <div
-        className="rounded-[26px] sm:rounded-[34px] border-2 p-3 sm:p-5 pastel-shadow transition-colors"
+        className="rounded-[26px] sm:rounded-[34px] border-2 p-3 sm:p-5 pastel-shadow transition-colors space-y-3"
         style={{
           backgroundColor: 'var(--theme-frame-bg)',
           borderColor: 'var(--theme-border)',
         }}
       >
+        <FestivalHomeBanner
+          festival={activeFestival ?? null}
+          theme={activeFestivalTheme ?? null}
+          nextFestival={getNextUpcomingFestival(now)}
+          calendarFestival={getActiveFestival(now, 'auto')}
+          currentChoice={festivalSwitcherChoice ?? 'auto'}
+          lang={lang}
+          isPreviewOnly={Boolean(isFestivalPreview)}
+          onQuickSelectFestival={onChangeFestivalPreview}
+          onOpenSwitcher={() => setFestivalSwitcherOpen(true)}
+        />
         <div className="flex flex-col sm:flex-row items-stretch gap-3 sm:gap-3.5">
           {/* Inner White Login & Live Clock Card */}
           <div className="flex-1 rounded-[22px] sm:rounded-[26px] bg-white border border-white/90 p-4 sm:p-6 shadow-xs flex flex-col md:flex-row items-stretch justify-between gap-4 sm:gap-5">
@@ -1033,19 +1094,25 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             </div>
           </div>
 
-          {/* Right Vertical Pastel Color Switcher Dots */}
+          {/* Right Vertical Pastel Color & Festival Theme Switcher Strip */}
           <div
-            className="flex sm:flex-col items-center justify-center gap-2.5 px-1 py-1 shrink-0"
+            className="flex sm:flex-col items-center justify-center gap-2 sm:gap-2.5 px-1 py-1 shrink-0"
             role="group"
-            aria-label={lang === 'th' ? 'เลือกโทนสี' : 'Select Pastel Theme'}
+            aria-label={lang === 'th' ? 'เลือกโทนสีและธีมเทศกาล' : 'Select Pastel or Festival Theme'}
           >
+            <span className="text-[10px] font-extrabold text-[#6E5C52] tracking-wide">
+              {lang === 'th' ? 'ธีม' : 'Theme'}
+            </span>
             {themeOptions.map((t) => {
-              const active = pastelTheme === t.id;
+              const active = !activeFestival && pastelTheme === t.id;
               return (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => onChangeTheme(t.id)}
+                  onClick={() => {
+                    onChangeFestivalPreview?.('none');
+                    onChangeTheme(t.id);
+                  }}
                   title={lang === 'th' ? t.labelTh : t.labelEn}
                   aria-label={lang === 'th' ? t.labelTh : t.labelEn}
                   className={`h-7 w-7 rounded-full border-2 transition-transform cursor-pointer ${
@@ -1057,6 +1124,19 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                 />
               );
             })}
+            <button
+              type="button"
+              onClick={() => setFestivalSwitcherOpen(true)}
+              title={lang === 'th' ? 'เลือกธีมเทศกาล (10 เทศกาล)' : 'Seasonal Festival Themes (10)'}
+              aria-label={lang === 'th' ? 'เลือกธีมเทศกาล' : 'Seasonal Festival Themes'}
+              className={`h-9 w-9 rounded-full border-2 text-base flex items-center justify-center transition-transform cursor-pointer bg-white hover:scale-105 ${
+                activeFestival
+                  ? 'border-[#3D322C] shadow-xs ring-2 ring-[#3D322C]/15'
+                  : 'border-[#D9C7B5] shadow-2xs'
+              }`}
+            >
+              {activeFestival ? activeFestival.emoji : '🎊'}
+            </button>
           </div>
         </div>
       </div>
@@ -1128,6 +1208,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
               <circle cx="81" cy="56.2" r="1.5" fill="#FAD4D8" />
               <circle cx="86" cy="57.5" r="1.5" fill="#FAD4D8" />
             </g>
+            {activeFestival && <TeddyFestivalAccessory festivalId={activeFestival.id} />}
           </svg>
         </div>
 
@@ -1352,6 +1433,65 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
         </div>
       </div>
 
+      {/* Open Urgent Poll Banner (Quick Launch to PIN 0004) */}
+      {(() => {
+        const urgentOpenPolls = appState.polls.filter((p) => !p.closed && p.isUrgent);
+        if (urgentOpenPolls.length === 0) return null;
+        return (
+          <div className="space-y-2.5">
+            {urgentOpenPolls.map((poll) => {
+              const totalVotes = poll.options.reduce((s, o) => s + o.votes, 0);
+              return (
+                <div
+                  key={poll.id}
+                  className="rounded-[24px] border-2 border-[#EE9CAF] bg-gradient-to-r from-[#FFF1F4] via-[#FFF9EE] to-[#FFFDF9] p-4 sm:p-5 pastel-shadow space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-lg bg-[#DC2626] px-2.5 py-0.5 text-xs font-extrabold text-white animate-pulse">
+                          🚨 {lang === 'th' ? 'โหวตด่วนเปิดอยู่!' : 'URGENT POLL OPEN'}
+                        </span>
+                        <span className="rounded-lg bg-white border border-[#E5DAD0] px-2 py-0.5 text-[11px] font-bold text-[#473174] tabular-nums">
+                          🗳️ {lang === 'th' ? `โหวตแล้ว ${totalVotes}/${kids.length} คน` : `${totalVotes}/${kids.length} voted`}
+                        </span>
+                      </div>
+                      <h3 className="text-base sm:text-lg font-extrabold text-[#3D322C]">
+                        {poll.question}
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {poll.options.map((opt) => (
+                          <span
+                            key={opt.id}
+                            className="rounded-xl border border-[#E5DAD0] bg-white px-2.5 py-1 text-xs font-bold text-[#3D322C]"
+                          >
+                            🔘 {opt.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onAutoLoginRole('secret_vote')}
+                      className="min-h-[46px] rounded-2xl bg-[#8B1D36] hover:bg-[#6E1428] text-white px-4 py-2.5 text-xs sm:text-sm font-extrabold cursor-pointer transition-colors whitespace-nowrap shrink-0 shadow-sm"
+                    >
+                      🗳️ {lang === 'th' ? 'กดเข้าโหวตด่วน (0004) →' : 'Open Urgent Vote (0004) →'}
+                    </button>
+                  </div>
+
+                  {poll.agreementRules && (
+                    <div className="rounded-2xl border border-[#F3D9B1] bg-white/85 px-3.5 py-2.5 text-xs font-semibold text-[#5E3A08] whitespace-pre-line leading-relaxed">
+                      {poll.agreementRules}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
+
       {/* Home Announcement Box (Photos + Editable Text, Shown/Stopped by Creator) */}
       <HomeAnnouncementBox
         announcements={appState.announcements}
@@ -1432,6 +1572,9 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             lang={lang}
             onForceSeedCloud={onForceSeedCloud}
             onPullFromCloud={onPullFromCloud}
+            onUpdateAllowedEmails={(nextEmails) =>
+              onUpdateSettings?.({ allowedEmails: nextEmails })
+            }
             onShowAlert={onShowAlert}
           />
         )}
@@ -1592,7 +1735,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
-              {now.getDay() === 5 && <FridayBalloonBanner lang={lang} variant="menu" />}
+              {now.getDay() === 6 && <FridayBalloonBanner lang={lang} variant="menu" />}
 
               {/* Unified Login Command Settings Card / Modal (Unlocked via Staff/Creator PIN) */}
               {commandManagerMode === 'manager' && (
@@ -1630,21 +1773,21 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                     </span>
                     <span
                       className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
-                        now.getDay() === 0 || now.getDay() === 6 || isPublicHolidayToday
-                          ? 'border-[#EED08B] bg-[#FFF6DF] text-[#7A5411]'
-                          : now.getDay() === 5
+                        now.getDay() === 6
                           ? 'border-[#F4C2D7] bg-[#FFF0F6] text-[#8E1B4C]'
+                          : now.getDay() === 0 || isPublicHolidayToday
+                          ? 'border-[#EED08B] bg-[#FFF6DF] text-[#7A5411]'
                           : 'border-[#BBDDF2] bg-[#E8F4FC] text-[#1F4E78]'
                       }`}
                     >
-                      {now.getDay() === 0 || now.getDay() === 6 || isPublicHolidayToday
+                      {now.getDay() === 6
                         ? lang === 'th'
-                          ? '☀️ โซนวันหยุด (ส–อา / นักขัตฤกษ์)'
+                          ? '🎈 โซนวันเสาร์ Free Day (วันหยุด)'
+                          : '🎈 Saturday Free Day Zone'
+                        : now.getDay() === 0 || isPublicHolidayToday
+                        ? lang === 'th'
+                          ? '☀️ โซนวันหยุด (อาทิตย์ / นักขัตฤกษ์)'
                           : '☀️ Holiday Zone'
-                        : now.getDay() === 5
-                        ? lang === 'th'
-                          ? '🎈 โซนวันศุกร์ Free Day'
-                          : '🎈 Friday Free Day'
                         : lang === 'th'
                         ? '🏫 โซนวันไปโรงเรียน (จ–ศ)'
                         : '🏫 School Day Zone'}
@@ -3687,8 +3830,9 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
       />
 
       <TimestampCameraModal
-        open={timestampCamOpen}
+        open={timestampCamOpen && Boolean(appState.settings.enableSelfieCheckIn0008)}
         kids={kids}
+        kidsWithoutPhoneIds={appState.settings.kidsWithoutPhoneIds ?? []}
         staffPins={staffPins}
         now={now}
         lang={lang}
@@ -3701,6 +3845,16 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
         onDeletePhoto={onDeleteReturnHomePhoto}
         onClose={() => setTimestampCamOpen(false)}
         onShowAlert={onShowAlert}
+      />
+
+      <FestivalSwitcherModal
+        open={festivalSwitcherOpen}
+        lang={lang}
+        activeFestival={activeFestival}
+        currentOverride={festivalSwitcherChoice}
+        onClose={() => setFestivalSwitcherOpen(false)}
+        onSelectFestivalPreview={(choice) => onChangeFestivalPreview?.(choice)}
+        onApplyHouseWide={onSaveFestivalHouseWide}
       />
     </div>
   );

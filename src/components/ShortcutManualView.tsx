@@ -8,6 +8,7 @@ interface ShortcutManualViewProps {
   orgName?: string;
   now: Date;
   lang: Language;
+  enableSelfieCheckIn0008?: boolean;
   onNavigateMode: (
     targetMode: Extract<
       AppMode,
@@ -146,11 +147,11 @@ const SHORTCUT_ENTRIES: ShortcutPinEntry[] = [
   },
   {
     pin: '0008',
-    emoji: '📸',
-    titleTh: 'กล้องเช็คอินไทม์แสตมป์ (ซ่อนหน้าแรก)',
-    titleEn: 'Timestamp Check-In Camera (Hidden)',
-    summaryTh: 'พิมพ์รหัส 0008 หน้าแรกเพื่อเปิดกล้องเช็คอิน & ส่ง Google Sheet',
-    summaryEn: 'Enter PIN 0008 at home to open timestamp camera & Sheet',
+    emoji: '🤳',
+    titleTh: 'ระบบเซลฟี่เช็คอิน (เฉพาะคนมีมือถือ)',
+    titleEn: 'Selfie Check-In Camera (Phone Owners)',
+    summaryTh: 'เฉพาะน้องที่มีมือถือ · ส่งภาพไฟล์บีบอัด (เปิดเมื่อผู้สร้างกดสั่งเปิด 0008)',
+    summaryEn: 'Phone-owning members · Compressed images (Requires Creator unlock)',
     audience: 'guides_records',
     targetMode: 'timestamp_camera',
     rowCls: 'border-[#BEDBF0] border-l-[#1D4D73] bg-[#F2F8FD]',
@@ -176,6 +177,7 @@ export const ShortcutManualView: React.FC<ShortcutManualViewProps> = ({
   orgName = 'Barnhem Care & Kids',
   now,
   lang,
+  enableSelfieCheckIn0008 = false,
   onNavigateMode,
   onOpenTimestampCamera,
   onBackHome,
@@ -304,9 +306,19 @@ export const ShortcutManualView: React.FC<ShortcutManualViewProps> = ({
                   }
                   onNavigateMode(item.targetMode!);
                 }}
-                className={`min-h-[30px] rounded-lg border px-2.5 py-1 text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${item.btnCls}`}
+                className={`min-h-[30px] rounded-lg border px-2.5 py-1 text-[11px] font-extrabold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  item.targetMode === 'timestamp_camera' && !enableSelfieCheckIn0008
+                    ? 'bg-[#FFF0F3] border-[#F3B7C0] text-[#8B1D36] hover:bg-[#FFE4EA]'
+                    : item.btnCls
+                }`}
               >
-                {lang === 'th' ? 'เปิดดู →' : 'Open →'}
+                {item.targetMode === 'timestamp_camera' && !enableSelfieCheckIn0008
+                  ? lang === 'th'
+                    ? '🔒 รอผู้สร้างเปิด 0008'
+                    : '🔒 Locked'
+                  : lang === 'th'
+                  ? 'เปิดดู →'
+                  : 'Open →'}
               </button>
             ) : (
               <span className="min-h-[30px] inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 opacity-75 bg-[#F5F5F4] border-[#D6D3D1] text-[#78716C]">

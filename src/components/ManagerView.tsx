@@ -1,5 +1,5 @@
-import { User } from 'firebase/auth';
 import React, { useState } from 'react';
+import { CloudUser } from '../supabase';
 import {
   Announcement,
   AppState,
@@ -39,7 +39,7 @@ import { StaffRosterPanel } from './StaffRosterPanel';
 
 interface ManagerViewProps {
   state: AppState;
-  cloudUser: User | null;
+  cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   onForceSeedCloud: () => Promise<void>;
   members: Member[];

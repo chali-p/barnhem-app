@@ -33,7 +33,7 @@ function makeStarterMember(params: {
     gender: params.gender,
     pin: params.pin,
     emoji: params.emoji,
-    stars: params.role === 'kid' ? 20 : 0,
+    stars: 0,
     personalDriveUrl: '',
     restrictedDocsUrl: '',
     activeCoverStage: 1,
