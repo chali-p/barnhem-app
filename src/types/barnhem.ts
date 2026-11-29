@@ -19,11 +19,11 @@ export type AppMode =
   | 'shortcut_manual'
   | 'mystery_board';
 
-export type MemberRole = 'manager' | 'staff' | 'chef' | 'tutor' | 'kid';
+export type MemberRole = 'manager' | 'staff' | 'chef' | 'tutor' | 'kid' | 'creator_viewer';
 
 export type KidGroup = 1 | 2 | 3; // 1 = ประถม, 2 = มัธยม, 3 = วิทยาลัย/ฝึกงาน
 
-export type Gender = 'M' | 'F';
+export type Gender = 'M' | 'F' | 'U';
 
 export type OutfitMode =
   | 'lounge'

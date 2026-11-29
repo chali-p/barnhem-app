@@ -205,7 +205,7 @@ function serializeMemberDoc(
     group: safeGroup,
     nickname: (member.nickname || member.id).slice(0, 64),
     fullName: (member.fullName || member.nickname || member.id).slice(0, 140),
-    gender: member.gender === 'F' ? 'F' : 'M',
+    gender: member.gender === 'F' ? 'F' : member.gender === 'U' ? 'U' : 'M',
     pin: String(member.pin || '0000').slice(0, 8),
     emoji: (member.emoji || '🌟').slice(0, 16),
     stars: Math.max(0, Number(member.stars) || 0),

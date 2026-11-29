@@ -2013,6 +2013,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
               >
                 <option value="F">หญิง (F)</option>
                 <option value="M">ชาย (M)</option>
+                <option value="U">ไม่ระบุเพศ (U)</option>
               </select>
             </div>
 

@@ -215,6 +215,7 @@ export default function App() {
   const [loggedInTutor, setLoggedInTutor] = useState<Member | null>(null);
   const [loggedInManager, setLoggedInManager] = useState<Member | null>(null);
   const [creatorUnlocked, setCreatorUnlocked] = useState(false);
+  const [creatorReadOnly, setCreatorReadOnly] = useState(false);
   const [creatorKioskOpen, setCreatorKioskOpen] = useState(false);
   const [manualTimestampCamOpen, setManualTimestampCamOpen] = useState(false);
 
@@ -2680,6 +2681,7 @@ export default function App() {
     target:
       | Member
       | 'creator'
+      | 'creator_viewer'
       | 'activity_log'
       | 'star_summary'
       | 'duty_roster'
@@ -2734,6 +2736,13 @@ export default function App() {
       return;
     }
     if (target === 'creator') {
+      setCreatorReadOnly(false);
+      setCreatorUnlocked(true);
+      setMode('creator');
+      return;
+    }
+    if (target === 'creator_viewer' || target.role === 'creator_viewer') {
+      setCreatorReadOnly(true);
       setCreatorUnlocked(true);
       setMode('creator');
       return;
@@ -2884,7 +2893,14 @@ export default function App() {
               {mode === 'chef' && (lang === 'th' ? '👩‍🍳 โหมดแม่ครัว' : '👩‍🍳 Kitchen Chef Mode')}
               {mode === 'tutor' && (lang === 'th' ? '📚 โหมดคุณครูสอนพิเศษ' : '📚 Tutor Study Mode')}
               {mode === 'manager' && (lang === 'th' ? '📊 โหมดผู้จัดการ' : '📊 Manager Dashboard')}
-              {mode === 'creator' && (lang === 'th' ? '👑 โหมดผู้สร้างสูงสุด' : '👑 Creator Admin')}
+              {mode === 'creator' &&
+                (creatorReadOnly
+                  ? lang === 'th'
+                    ? '📱 โหมดรองผู้สร้าง — barnhem (ดูได้อย่างเดียว)'
+                    : '📱 Tablet View-Only Mode — barnhem'
+                  : lang === 'th'
+                  ? '👑 โหมดผู้สร้างสูงสุด'
+                  : '👑 Creator Admin')}
               {mode === 'portal' && (lang === 'th' ? '🌐 พอร์ทัลสมัครใช้งานระบบ' : '🌐 Platform Portal')}
               {mode === 'activity_log' &&
                 (lang === 'th'
@@ -3343,128 +3359,181 @@ export default function App() {
           />
         )}
 
-        {mode === 'creator' && (
-          <CreatorView
-            state={state}
-            cloudUser={cloudUser}
-            cloudSyncing={cloudSyncing}
-            onForceSeedCloud={handleForceSeedCloud}
-            now={now}
-            lang={lang}
-            unlocked={creatorUnlocked}
-            onUnlock={() => setCreatorUnlocked(true)}
-            onLock={() => setCreatorUnlocked(false)}
-            onUpdateMemberPin={(memberId, newPin) =>
-              commitStateChange(
-                (prev) => ({
-                  ...prev,
-                  members: prev.members.map((m) =>
-                    m.id === memberId ? { ...m, pin: newPin } : m
-                  ),
-                }),
-                'Update Member PIN'
-              )
-            }
-            onUpdateKid={handleUpdateKid}
-            onAddShopItem={(item: ShopItem) =>
-              commitStateChange(
-                (prev) => ({
-                  ...prev,
-                  shopItems: [item, ...prev.shopItems],
-                }),
-                'Add Shop Item'
-              )
-            }
-            onUpdateShopItemPrice={(itemId, priceStars) =>
-              commitStateChange(
-                (prev) => ({
-                  ...prev,
-                  shopItems: prev.shopItems.map((i) =>
-                    i.id === itemId ? { ...i, priceStars: Math.max(1, priceStars) } : i
-                  ),
-                }),
-                'Update Shop Item Price'
-              )
-            }
-            onDeleteShopItem={(itemId) =>
-              commitStateChange(
-                (prev) => ({
-                  ...prev,
-                  shopItems: prev.shopItems.filter((i) => i.id !== itemId),
-                }),
-                'Delete Shop Item'
-              )
-            }
-            onUpdateSettings={(partial) =>
-              commitStateChange(
-                (prev) => ({
-                  ...prev,
-                  settings: { ...prev.settings, ...partial },
-                }),
-                'Update Settings'
-              )
-            }
-            onManualSync={async () => {
-              await postSyncToDriveOrSheet(state, 'Manual Sync');
-            }}
-            onOpenExpressKiosk={() => setCreatorKioskOpen(true)}
-            onSwitchToStaffMode={() => {
-              const staffKik =
-                state.members.find((m) => m.id === 'staff_kik') ??
-                state.members.find((m) => m.role === 'staff') ??
-                null;
-              if (staffKik) setLoggedInStaff(staffKik);
-              setMode('staff');
-            }}
-            onAddAnnouncement={handleAddAnnouncement}
-            onUpdateAnnouncement={handleUpdateAnnouncement}
-            onTogglePinAnnouncement={handleTogglePinAnnouncement}
-            onDeleteAnnouncement={handleDeleteAnnouncement}
-            onCreatePoll={handleCreatePoll}
-            onToggleClosePoll={handleToggleClosePoll}
-            onDeletePoll={handleDeletePoll}
-            onCreateTrip={handleCreateTrip}
-            onDeleteTrip={handleDeleteTrip}
-            onReplyPrivateMessage={handleReplyPrivateMessage}
-            onMarkMessageRead={handleMarkMessageRead}
-            onAddLostFound={handleAddLostFound}
-            onResolveLostFound={handleResolveLostFound}
-            onDeleteLostFound={handleDeleteLostFound}
-            onUpdateSupplyStatus={handleUpdateSupplyStatus}
-            onAssignDeedRedemption={handleAssignDeedRedemption}
-            onApproveDeedRedemption={handleApproveDeedRedemption}
-            onSubmitStaffLeave={handleSubmitStaffLeave}
-            onUpdateLeaveSubstitute={handleUpdateStaffLeaveSubstitute}
-            onAcknowledgeLeave={handleAcknowledgeStaffLeave}
-            onCancelLeave={handleCancelStaffLeave}
-            onShowAlert={showAlert}
-            isExternalTenant={Boolean(activeTenant)}
-            orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
-            onResetAllKidsPenalties={handleResetAllKidsPenalties}
-            onResetAllKidsStarsToZero={handleResetAllKidsStarsToZero}
-            onAddWeeklyActivityLog={handleAddWeeklyActivityLog}
-            onDeleteWeeklyActivityLog={handleDeleteWeeklyActivityLog}
-            onClearWeeklyActivityLogs={handleClearWeeklyActivityLogs}
-            onAddSickReport={handleAddSickReport}
-            onResolveSick={(reportId) =>
-              commitStateChange(
-                (prev) => ({
-                  ...prev,
-                  sickReports: prev.sickReports.map((r) =>
-                    r.id === reportId
-                      ? { ...r, resolved: true, resolvedAt: now.toISOString() }
-                      : r
-                  ),
-                }),
-                'Resolve Sick Case'
-              )
-            }
-            onSaveReturnHomePhoto={handleSaveReturnHomePhoto}
-            onDeleteReturnHomePhoto={handleDeleteReturnHomePhoto}
-            onApplyTeamStarsState={handleApplyTeamStarsState}
-            onOpenMysteryBoard={() => setMode('mystery_board')}
-          />
-        )}
+        {mode === 'creator' && (() => {
+          const blockReadOnlyEdit = () => {
+            showAlert({
+              icon: '🔒',
+              title:
+                lang === 'th'
+                  ? 'โหมดดูข้อมูล (barnhem) — ไม่สามารถแก้ไขได้'
+                  : 'View-Only Mode (barnhem)',
+              message:
+                lang === 'th'
+                  ? 'บัญชีแท็บเล็ตตัวกลาง (รหัส 4512) อยู่ในโหมดรองจากผู้สร้าง สามารถดูข้อมูลได้ทั้งหมด แต่ไม่สามารถแก้ไขหรือบันทึกข้อมูลได้ค่ะ'
+                  : 'This shared tablet mode can view all Creator data but cannot edit or save changes.',
+              tone: 'lavender',
+            });
+          };
+          const guardVoid =
+            <Args extends unknown[]>(fn: (...args: Args) => void) =>
+            (...args: Args) => {
+              if (creatorReadOnly) {
+                blockReadOnlyEdit();
+                return;
+              }
+              fn(...args);
+            };
+
+          return (
+            <CreatorView
+              state={state}
+              cloudUser={cloudUser}
+              cloudSyncing={cloudSyncing}
+              onForceSeedCloud={
+                creatorReadOnly
+                  ? async () => {
+                      blockReadOnlyEdit();
+                    }
+                  : handleForceSeedCloud
+              }
+              now={now}
+              lang={lang}
+              unlocked={creatorUnlocked}
+              readOnly={creatorReadOnly}
+              onUnlock={() => {
+                setCreatorReadOnly(false);
+                setCreatorUnlocked(true);
+              }}
+              onUnlockReadOnly={() => {
+                setCreatorReadOnly(true);
+                setCreatorUnlocked(true);
+              }}
+              onLock={() => {
+                const wasReadOnly = creatorReadOnly;
+                setCreatorUnlocked(false);
+                setCreatorReadOnly(false);
+                if (wasReadOnly) setMode('magic_door');
+              }}
+              onUpdateMemberPin={guardVoid((memberId, newPin) =>
+                commitStateChange(
+                  (prev) => ({
+                    ...prev,
+                    members: prev.members.map((m) =>
+                      m.id === memberId ? { ...m, pin: newPin } : m
+                    ),
+                  }),
+                  'Update Member PIN'
+                )
+              )}
+              onUpdateKid={guardVoid(handleUpdateKid)}
+              onAddShopItem={guardVoid((item: ShopItem) =>
+                commitStateChange(
+                  (prev) => ({
+                    ...prev,
+                    shopItems: [item, ...prev.shopItems],
+                  }),
+                  'Add Shop Item'
+                )
+              )}
+              onUpdateShopItemPrice={guardVoid((itemId, priceStars) =>
+                commitStateChange(
+                  (prev) => ({
+                    ...prev,
+                    shopItems: prev.shopItems.map((i) =>
+                      i.id === itemId ? { ...i, priceStars: Math.max(1, priceStars) } : i
+                    ),
+                  }),
+                  'Update Shop Item Price'
+                )
+              )}
+              onDeleteShopItem={guardVoid((itemId) =>
+                commitStateChange(
+                  (prev) => ({
+                    ...prev,
+                    shopItems: prev.shopItems.filter((i) => i.id !== itemId),
+                  }),
+                  'Delete Shop Item'
+                )
+              )}
+              onUpdateSettings={guardVoid((partial) =>
+                commitStateChange(
+                  (prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, ...partial },
+                  }),
+                  'Update Settings'
+                )
+              )}
+              onManualSync={async () => {
+                if (creatorReadOnly) {
+                  blockReadOnlyEdit();
+                  return;
+                }
+                await postSyncToDriveOrSheet(state, 'Manual Sync');
+              }}
+              onOpenExpressKiosk={guardVoid(() => setCreatorKioskOpen(true))}
+              onSwitchToStaffMode={
+                creatorReadOnly
+                  ? undefined
+                  : () => {
+                      const staffKik =
+                        state.members.find((m) => m.id === 'staff_kik') ??
+                        state.members.find((m) => m.role === 'staff') ??
+                        null;
+                      if (staffKik) setLoggedInStaff(staffKik);
+                      setMode('staff');
+                    }
+              }
+              onAddAnnouncement={guardVoid(handleAddAnnouncement)}
+              onUpdateAnnouncement={guardVoid(handleUpdateAnnouncement)}
+              onTogglePinAnnouncement={guardVoid(handleTogglePinAnnouncement)}
+              onDeleteAnnouncement={guardVoid(handleDeleteAnnouncement)}
+              onCreatePoll={guardVoid(handleCreatePoll)}
+              onToggleClosePoll={guardVoid(handleToggleClosePoll)}
+              onDeletePoll={guardVoid(handleDeletePoll)}
+              onCreateTrip={guardVoid(handleCreateTrip)}
+              onDeleteTrip={guardVoid(handleDeleteTrip)}
+              onReplyPrivateMessage={guardVoid(handleReplyPrivateMessage)}
+              onMarkMessageRead={guardVoid(handleMarkMessageRead)}
+              onAddLostFound={guardVoid(handleAddLostFound)}
+              onResolveLostFound={guardVoid(handleResolveLostFound)}
+              onDeleteLostFound={guardVoid(handleDeleteLostFound)}
+              onUpdateSupplyStatus={guardVoid(handleUpdateSupplyStatus)}
+              onAssignDeedRedemption={guardVoid(handleAssignDeedRedemption)}
+              onApproveDeedRedemption={guardVoid(handleApproveDeedRedemption)}
+              onSubmitStaffLeave={guardVoid(handleSubmitStaffLeave)}
+              onUpdateLeaveSubstitute={guardVoid(handleUpdateStaffLeaveSubstitute)}
+              onAcknowledgeLeave={guardVoid(handleAcknowledgeStaffLeave)}
+              onCancelLeave={guardVoid(handleCancelStaffLeave)}
+              onShowAlert={showAlert}
+              isExternalTenant={Boolean(activeTenant)}
+              orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
+              onResetAllKidsPenalties={guardVoid(handleResetAllKidsPenalties)}
+              onResetAllKidsStarsToZero={guardVoid(handleResetAllKidsStarsToZero)}
+              onAddWeeklyActivityLog={guardVoid(handleAddWeeklyActivityLog)}
+              onDeleteWeeklyActivityLog={guardVoid(handleDeleteWeeklyActivityLog)}
+              onClearWeeklyActivityLogs={guardVoid(handleClearWeeklyActivityLogs)}
+              onAddSickReport={guardVoid(handleAddSickReport)}
+              onResolveSick={guardVoid((reportId) =>
+                commitStateChange(
+                  (prev) => ({
+                    ...prev,
+                    sickReports: prev.sickReports.map((r) =>
+                      r.id === reportId
+                        ? { ...r, resolved: true, resolvedAt: now.toISOString() }
+                        : r
+                    ),
+                  }),
+                  'Resolve Sick Case'
+                )
+              )}
+              onSaveReturnHomePhoto={guardVoid(handleSaveReturnHomePhoto)}
+              onDeleteReturnHomePhoto={guardVoid(handleDeleteReturnHomePhoto)}
+              onApplyTeamStarsState={guardVoid(handleApplyTeamStarsState)}
+              onOpenMysteryBoard={creatorReadOnly ? undefined : () => setMode('mystery_board')}
+            />
+          );
+        })()}
 
         {mode === 'activity_log' && (
           <KidActivityHistoryView

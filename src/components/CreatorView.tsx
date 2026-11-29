@@ -63,7 +63,9 @@ interface CreatorViewProps {
   now: Date;
   lang: Language;
   unlocked: boolean;
+  readOnly?: boolean;
   onUnlock: () => void;
+  onUnlockReadOnly?: () => void;
   onLock: () => void;
   onUpdateMemberPin: (memberId: string, newPin: string) => void;
   onUpdateKid: (kidId: string, updater: (prev: Member) => Member, eventLabel: string) => void;
@@ -125,7 +127,9 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   now,
   lang,
   unlocked,
+  readOnly = false,
   onUnlock,
+  onUnlockReadOnly,
   onLock,
   onUpdateMemberPin,
   onUpdateKid,
@@ -314,6 +318,20 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
       setPinInput('');
       setPinModalOpen(false);
       onUnlock();
+      return;
+    }
+    const viewerMatch = state.members.find(
+      (m) => m.role === 'creator_viewer' && m.pin.trim() === pin.trim()
+    );
+    if (viewerMatch || (pin.trim() === '4512' && !state.members.some((m) => m.role === 'creator_viewer'))) {
+      pinGuard.recordSuccess();
+      setPinInput('');
+      setPinModalOpen(false);
+      if (onUnlockReadOnly) {
+        onUnlockReadOnly();
+      } else {
+        onUnlock();
+      }
       return;
     }
     const res = pinGuard.recordFailure();
@@ -525,10 +543,16 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
       {/* Creator Top Header + Hide All / Show All */}
       <div className="no-print rounded-[28px] border-2 border-[#EAE4F2] bg-[#FFFDF9] p-5 flex flex-wrap items-center justify-between gap-4 pastel-shadow">
         <div className="flex items-center gap-3">
-          <span className="text-3xl">👑</span>
+          <span className="text-3xl">{readOnly ? '📱' : '👑'}</span>
           <div>
             <h2 className="text-xl font-bold text-[#3D322C]">
-              {lang === 'th' ? 'โหมดผู้สร้างสูงสุด (Creator Master Admin — พี่กิ๊ก / Chali)' : 'Creator Master Admin — P\'Kik / Chali'}
+              {readOnly
+                ? lang === 'th'
+                  ? 'โหมดรองจากผู้สร้าง — barnhem (ดูได้อย่างเดียว · ไม่ระบุเพศ)'
+                  : 'Creator View-Only Mode — barnhem (Tablet)'
+                : lang === 'th'
+                ? 'โหมดผู้สร้างสูงสุด (Creator Master Admin — พี่กิ๊ก / Chali)'
+                : "Creator Master Admin — P'Kik / Chali"}
             </h2>
             <p className="text-xs text-[#6E5C52]">
               {lang === 'th'
@@ -621,10 +645,30 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
             onClick={onLock}
             className="min-h-[42px] rounded-2xl bg-[#FADADD] hover:bg-[#F3B7C0] px-4 py-2 text-sm font-bold text-[#3D322C] cursor-pointer"
           >
-            🔒 {lang === 'th' ? 'ล็อกโหมดผู้สร้าง' : 'Lock Creator Mode'}
+            {readOnly
+              ? lang === 'th'
+                ? '🚪 ออกจากโหมดดูข้อมูล'
+                : '🚪 Exit View-Only'
+              : lang === 'th'
+              ? '🔒 ล็อกโหมดผู้สร้าง'
+              : '🔒 Lock Creator Mode'}
           </button>
         </div>
       </div>
+
+      {readOnly && (
+        <div className="no-print rounded-2xl border-2 border-[#C8B7EB] bg-gradient-to-r from-[#F6F0FF] via-[#FFF9EE] to-[#EDF8FF] px-4 py-3 text-xs sm:text-sm font-bold text-[#3E2B63] flex flex-wrap items-center justify-between gap-2 pastel-shadow">
+          <span>
+            🔒{' '}
+            {lang === 'th'
+              ? 'บัญชีแท็บเล็ตตัวกลาง: barnhem (รหัส 4512 · ไม่ระบุเพศ) — สามารถดูข้อมูลทั้งหมดของผู้สร้างได้ครบทุกส่วน แต่ไม่สามารถแก้ไข เพิ่ม ลบ หรือบันทึกข้อมูลได้ค่ะ'
+              : 'Shared Tablet Account: barnhem (PIN 4512 · Unspecified) — View-Only access to all Creator sections. Editing is disabled.'}
+          </span>
+          <span className="rounded-xl bg-[#4D307F] text-white px-2.5 py-1 text-[11px] font-extrabold shrink-0">
+            👁️ {lang === 'th' ? 'ดูได้อย่างเดียว (Read-Only)' : 'Read-Only'}
+          </span>
+        </div>
+      )}
 
       {/* Urgent Staff Leave & Live Duty Alert Strip for Creator */}
       {(todayCoverage.leavesForDate.length > 0 || todayCoverage.alertsTh.length > 0) && (
@@ -2225,19 +2269,25 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                         ? 'แม่ครัว'
                         : m.role === 'tutor'
                         ? 'ครูสอนพิเศษ'
+                        : m.role === 'creator_viewer'
+                        ? '📱 รองผู้สร้าง (ดูอย่างเดียว)'
                         : `เด็ก กลุ่ม ${m.group}`}
                     </td>
                     <td className="py-2 px-2 font-bold">
                       {m.emoji} {m.nickname}
                     </td>
                     <td className="py-2 px-2 text-xs text-[#6E5C52]">{m.fullName}</td>
-                    <td className="py-2 px-2 text-xs">{m.gender}</td>
+                    <td className="py-2 px-2 text-xs">
+                      {m.gender === 'U' ? (lang === 'th' ? 'ไม่ระบุเพศ' : 'Unspecified') : m.gender}
+                    </td>
                     <td className="py-2 pl-2 text-right">
                       <input
                         type="text"
                         maxLength={4}
+                        disabled={readOnly}
                         value={m.pin}
                         onChange={(e) => {
+                          if (readOnly) return;
                           const val = e.target.value.replace(/\D/g, '').slice(0, 4);
                           if (val.length === 4) {
                             const conflict = findPinConflict(
@@ -2261,7 +2311,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                           }
                           if (val.length <= 4) onUpdateMemberPin(m.id, val);
                         }}
-                        className="w-20 rounded-xl border border-[#EBD8C3] bg-white px-2 py-1 text-center font-mono font-bold tabular-nums"
+                        className="w-20 rounded-xl border border-[#EBD8C3] bg-white px-2 py-1 text-center font-mono font-bold tabular-nums disabled:opacity-60 disabled:bg-[#F5F1EC]"
                       />
                     </td>
                   </tr>
@@ -2809,10 +2859,12 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         allPhotos={state.returnHomePhotos ?? []}
         returnHomeDriveUrl={state.settings.returnHomeDriveUrl}
         syncWebhookUrl={state.settings.syncWebhookUrl}
-        staffCreatorUnlocked={true}
+        staffCreatorUnlocked={!readOnly}
         initialTab="gallery"
-        onSavePhoto={(photo) => onSaveReturnHomePhoto?.(photo)}
-        onDeletePhoto={onDeleteReturnHomePhoto}
+        onSavePhoto={(photo) => {
+          if (!readOnly) onSaveReturnHomePhoto?.(photo);
+        }}
+        onDeletePhoto={readOnly ? undefined : onDeleteReturnHomePhoto}
         onClose={() => setTimestampGalleryOpen(false)}
         onShowAlert={onShowAlert}
       />

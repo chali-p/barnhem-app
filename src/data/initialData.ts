@@ -973,6 +973,15 @@ export const LEGACY_KID_PIN_MIGRATIONS: Record<string, { oldPin: string; newPin:
 export const INITIAL_MEMBERS: Member[] = [
   makeMember({ id: 'mgr_susan', role: 'manager', nickname: 'SuSan', fullName: 'SuSan (Foundation Manager)', gender: 'F', pin: '9015', emoji: '👩‍💼' }),
   makeMember({ id: 'mgr_wao', role: 'manager', nickname: 'พี่เหว่า', fullName: 'พี่เหว่า (ผู้จัดการมูลนิธิ)', gender: 'F', pin: '4382', emoji: '💐' }),
+  makeMember({
+    id: 'tablet_barnhem',
+    role: 'creator_viewer',
+    nickname: 'barnhem',
+    fullName: 'barnhem (แท็บเล็ตตัวกลาง · รองผู้สร้าง ดูได้อย่างเดียว)',
+    gender: 'U',
+    pin: '4512',
+    emoji: '📱',
+  }),
 
   makeMember({ id: 'staff_ek', role: 'staff', nickname: 'พี่เอก', fullName: 'พี่เอก (ผู้ดูแล)', gender: 'M', pin: '9794', emoji: '🧑‍🏫' }),
   makeMember({ id: 'staff_ked', role: 'staff', nickname: 'พี่เกด', fullName: 'พี่เกด (ผู้ดูแล)', gender: 'F', pin: '2525', emoji: '👩‍🏫' }),

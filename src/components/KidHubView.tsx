@@ -7457,7 +7457,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                       >
                         <option value="">{lang === 'th' ? '-- เลือกเพื่อน หรือ พี่เลี้ยงที่อยากขอบคุณ --' : '-- Choose Recipient --'}</option>
                         {allMembers
-                          .filter((m) => m.id !== kid.id)
+                          .filter((m) => m.id !== kid.id && m.role !== 'creator_viewer')
                           .map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.emoji} {m.nickname} ({m.role === 'kid' ? 'เพื่อน' : m.role === 'chef' ? 'แม่ครัว' : 'พี่เลี้ยง'})
