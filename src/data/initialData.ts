@@ -1062,6 +1062,7 @@ export const INITIAL_APP_STATE: AppState = {
   goldenPoolLogs: [],
   staffLeaves: [],
   weeklyActivityLogs: [],
+  mysteryBoards: [],
   settings: {
     syncWebhookUrl: "https://script.google.com/macros/s/AKfycbyJlezdsfcbIEFa1YJeT24F35Kuwj78-21q2zPma9IdQTrlx-N6322vwIpNOXoIfTFrBw/exec", 
     returnHomeDriveUrl: RETURN_HOME_DRIVE_URL,
@@ -1081,6 +1082,7 @@ export const INITIAL_APP_STATE: AppState = {
     enableCoinsAndPiggyBank: false,
     showHomeAnnouncementBox: true,
     enableSelfieCheckIn0008: false,
+    showMysteryBoard: false,
     ...buildBarnhemDesignedCommandsPreset(INITIAL_MEMBERS),
   },
   lastSyncedAt: null,

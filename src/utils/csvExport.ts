@@ -1,5 +1,5 @@
 import { AppState } from '../types/barnhem';
-import { ensureCurrentWeekAllowance, isKidAwayOnDate } from './piggyBank';
+import { ensureCurrentWeekAllowance, getKidAwaySummary, isKidAwayOnDate } from './piggyBank';
 import { getDateKey } from './timeRules';
 
 function escapeCsvCell(value: string | number | boolean): string {
@@ -36,7 +36,8 @@ export function downloadKidsSummaryCsv(state: AppState, now: Date): void {
 
   const rows = kids.map((kid) => {
     const { allowance } = ensureCurrentWeekAllowance(kid, now, state.settings);
-    const away = isKidAwayOnDate(kid, todayKey);
+    const awaySummary = getKidAwaySummary(kid, todayKey, state.settings);
+    const away = isKidAwayOnDate(kid, todayKey, state.settings);
     const sickToday = state.sickReports.some(
       (r) => r.kidId === kid.id && r.dateKey === todayKey && !r.resolved
     );
@@ -67,7 +68,7 @@ export function downloadKidsSummaryCsv(state: AppState, now: Date): void {
       allowance.weeklyPenaltyThb,
       kid.penalty.lateFineThb,
       privilegeLabel,
-      away ? `ลาพักถึง ${allowance.awayUntilDateKey} (${allowance.awayReason || 'ไม่อยู่บ้าน'})` : 'อยู่บ้านปกติ',
+      away ? awaySummary.reasonTh || `ลาพักถึง ${allowance.awayUntilDateKey}` : 'อยู่บ้านปกติ',
       sickToday ? 'ป่วย (งดหัก/งดปรับ)' : 'ปกติ',
       kid.daily.breakfastChecked ? 'เช็คแล้ว' : '-',
       kid.daily.vanOrMorningChecked ? 'เช็คแล้ว' : '-',

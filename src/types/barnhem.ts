@@ -16,7 +16,8 @@ export type AppMode =
   | 'lost_found'
   | 'house_rules_guide'
   | 'staff_system_guide'
-  | 'shortcut_manual';
+  | 'shortcut_manual'
+  | 'mystery_board';
 
 export type MemberRole = 'manager' | 'staff' | 'chef' | 'tutor' | 'kid';
 
@@ -130,6 +131,67 @@ export interface StarTransaction {
   timestamp: string;
   reason: string;
   amount: number; // positive = earned, negative = spent
+}
+
+export interface TeamTaskItem {
+  id: string;
+  emoji: string;
+  titleTh: string;
+  titleEn?: string;
+}
+
+export interface TeamStarGroup {
+  id: string;
+  groupNumber?: KidGroup;
+  emoji: string;
+  nameTh: string;
+  nameEn: string;
+  memberIds?: string[];
+  tasks: TeamTaskItem[];
+}
+
+export interface TeamStarConfig {
+  roundFullStarsCap: number;
+  currentRoundKey: string;
+  currentRoundLabel?: string;
+  teams: TeamStarGroup[];
+}
+
+export interface TeamRoundSnapshot {
+  id: string;
+  roundKey: string;
+  labelTh: string;
+  teamId: string;
+  teamNameTh: string;
+  totalTasks: number;
+  completedTasks: number;
+  roundCapStars: number;
+  weightPerTask: number;
+  earnedStars: number;
+  closedAt: string;
+}
+
+export interface MentorBonusEntry {
+  id: string;
+  timestamp: string;
+  dateKey: string;
+  amount: number;
+  note: string;
+  mentorName: string;
+}
+
+export interface ActiveTeamRoundProgress {
+  roundKey: string;
+  teamId: string;
+  completedTaskIds: string[];
+  calculatedStars: number;
+  updatedAt: string;
+}
+
+export interface KidTeamStarLedger {
+  activeRound?: ActiveTeamRoundProgress;
+  snapshots: TeamRoundSnapshot[];
+  mentorBonuses: MentorBonusEntry[];
 }
 
 export interface CoinTransaction {
@@ -290,6 +352,7 @@ export interface Member {
   kitchenDuty: KitchenDutyAssignment;
   daily: DailyProgress;
   starHistory: StarTransaction[];
+  teamStarLedger?: KidTeamStarLedger;
   linkedEmail?: string;
   emailLoginBonusClaimed?: boolean;
 }
@@ -603,6 +666,12 @@ export interface CommandAccessRule {
   authMode?: CommandAuthMode;
 }
 
+export interface KidAwayScheduleRule {
+  weekdays: number[]; // ISO weekdays: 1=Mon .. 6=Sat, 7=Sun
+  untilDateKey?: string | null; // Optional YYYY-MM-DD end date for temporary leave
+  reason?: string;
+}
+
 export interface AppSettings {
   syncWebhookUrl: string;
   returnHomeDriveUrl: string;
@@ -621,6 +690,7 @@ export interface AppSettings {
   enableCoinsAndPiggyBank?: boolean; // Default false: keep coins & piggy bank off on kid screens until Creator enables it
   showHomeAnnouncementBox?: boolean; // Default true: Creator controls whether the Home announcement box is shown or stopped
   enableSelfieCheckIn0008?: boolean; // Default false: PIN 0008 Selfie Check-In stays locked until Creator turns it ON
+  showMysteryBoard?: boolean; // Default false: Mystery Board stays hidden in Creator Mode until Creator shows it
   organizationPreset?: OrganizationPresetId;
   automationAddons?: AutomationAddonId[];
   customQuickCommands?: CustomQuickCommand[];
@@ -632,7 +702,10 @@ export interface AppSettings {
   weekendLatePenaltyPreset?: 'weekend_late_no_phone_no_711' | 'weekend_late_no_freeday_no_711';
   kidAwaySecretCode?: string;
   kidAwaySecretDateKey?: string | null;
+  kidAwaySchedules?: Record<string, KidAwayScheduleRule>;
   allowedEmails?: string[];
+  youngerSchoolWatMueangMaiMigrated?: boolean;
+  teamStarConfig?: TeamStarConfig;
 }
 
 export interface CustomQuickCommand {
@@ -692,8 +765,80 @@ export interface AppState {
   goldenPoolLogs?: GoldenPoolLog[];
   staffLeaves?: StaffLeaveRecord[];
   weeklyActivityLogs?: WeeklyActivityLog[];
+  mysteryBoards?: MysteryBoardEvent[];
   settings: AppSettings;
   lastSyncedAt: string | null;
+}
+
+export type MysteryBoardMode = 'gift_exchange' | 'limited_prizes' | 'star_bonus';
+
+export interface MysteryBoardPlayer {
+  id: string;
+  name: string;
+  emoji: string;
+  memberId?: string; // linked DB member id if pulled from Barnhem members
+  role?: MemberRole;
+  isExternal?: boolean;
+  hintText?: string; // Hint for Mode A (shown before revealing name)
+}
+
+export interface MysteryBoardLimitedPrizeItem {
+  id: string;
+  label: string;
+  emoji: string;
+  count: number;
+  hint?: string;
+}
+
+export interface MysteryBoardStarBonusItem {
+  id: string;
+  label: string;
+  emoji: string;
+  rewardType: 'stars' | 'bonus';
+  starAmount: number;
+  count: number;
+  hint?: string;
+}
+
+export interface MysteryBoardTile {
+  id: string;
+  tileNumber: number; // 1..N
+  status: 'unopened' | 'revealed';
+  // Hidden payload behind the tile
+  rewardType: 'person' | 'grand_prize' | 'consolation' | 'stars' | 'bonus';
+  rewardTitle: string;
+  rewardEmoji: string;
+  hintText?: string;
+  recipientPlayerId?: string; // Mode A target player id
+  recipientMemberId?: string; // Mode A target DB member id
+  starAmount?: number; // Mode C star count
+  // Reveal state
+  openedAt?: string;
+  openedByPlayerId?: string;
+  openedByName?: string;
+  openedByEmoji?: string;
+  openedByMemberId?: string;
+  // Mode C auto-sync status
+  starsSentToProfile?: boolean;
+  starsSentAt?: string;
+  starsSentToMemberId?: string;
+  starsSentToName?: string;
+}
+
+export interface MysteryBoardEvent {
+  id: string;
+  title: string;
+  eventDateKey: string; // YYYY-MM-DD chosen via Date Picker
+  mode: MysteryBoardMode;
+  players: MysteryBoardPlayer[];
+  tiles: MysteryBoardTile[];
+  // Mode B settings (preserved for Late Player additions)
+  consolationMessages?: string[];
+  // Mode C fallback items for Late Player additions
+  bonusTemplates?: MysteryBoardStarBonusItem[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type PastelTheme = 'rose' | 'mint' | 'sky' | 'yellow' | 'lavender' | 'peach';

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CloudUser } from '../supabase';
 import {
   Announcement,
+  AppSettings,
   AppState,
   DeedRedemption,
   FestivalId,
@@ -44,11 +45,13 @@ import { CareCommunityPanel } from './CareCommunityPanel';
 import { PinPadModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { HomeAnnouncementBox } from './HomeAnnouncementBox';
+import { KidAwayScheduleManager } from './KidAwayScheduleManager';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
 import { MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
 import { QrBarcodeSheet } from './QrBarcodeSheet';
 import { StaffLeavePanel } from './StaffLeavePanel';
 import { StaffRosterPanel } from './StaffRosterPanel';
+import { TeamStarsManagerPanel } from './TeamStarsManagerPanel';
 import { TimestampCameraModal } from './TimestampCameraModal';
 import { WeeklyActivityLogPanel } from './WeeklyActivityLogPanel';
 
@@ -104,6 +107,14 @@ interface CreatorViewProps {
   onResolveSick?: (reportId: string) => void;
   onSaveReturnHomePhoto?: (photo: ReturnHomePhoto) => void;
   onDeleteReturnHomePhoto?: (photoId: string) => void;
+  onApplyTeamStarsState?: (
+    updater: (prevSettings: AppSettings, prevMembers: Member[]) => {
+      settings: AppSettings;
+      members: Member[];
+    },
+    eventLabel: string
+  ) => void;
+  onOpenMysteryBoard?: () => void;
 }
 
 export const CreatorView: React.FC<CreatorViewProps> = ({
@@ -158,6 +169,8 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   onResolveSick,
   onSaveReturnHomePhoto,
   onDeleteReturnHomePhoto,
+  onApplyTeamStarsState,
+  onOpenMysteryBoard,
 }) => {
   const [pinInput, setPinInput] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -210,6 +223,8 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   }, [state.settings.kidAwaySecretCode, state.settings.kidAwaySecretDateKey, todayDateStr]);
 
   type CreatorSectionKey =
+    | 'teamStars'
+    | 'kidAwaySchedule'
     | 'awaySecret'
     | 'piggyRates'
     | 'piggyKids'
@@ -226,6 +241,8 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
     | 'cloud';
 
   const CREATOR_SECTION_KEYS: CreatorSectionKey[] = [
+    'teamStars',
+    'kidAwaySchedule',
     'awaySecret',
     'piggyRates',
     'piggyKids',
@@ -574,6 +591,31 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
               👩‍🏫 {lang === 'th' ? 'สลับไปโหมดพี่เลี้ยง' : 'Switch to Staff Mode'}
             </button>
           )}
+          {onOpenMysteryBoard && (
+            <button
+              type="button"
+              onClick={onOpenMysteryBoard}
+              className="min-h-[42px] rounded-2xl border border-[#DFC7F2] bg-[#F7EFFF] hover:bg-[#EDE0FC] px-3.5 py-2 text-xs sm:text-sm font-extrabold text-[#552C6D] cursor-pointer flex items-center gap-1.5"
+            >
+              <span>🎁</span>
+              <span>{lang === 'th' ? 'เกมเปิดแผ่นป้าย' : 'Mystery Board'}</span>
+              <span
+                className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
+                  state.settings.showMysteryBoard
+                    ? 'bg-[#114A42] text-white'
+                    : 'bg-[#F3E8FF] text-[#6B21A8] border border-[#DFC7F2]'
+                }`}
+              >
+                {state.settings.showMysteryBoard
+                  ? lang === 'th'
+                    ? '👁️ โชว์อยู่'
+                    : '👁️ Shown'
+                  : lang === 'th'
+                  ? '🙈 ซ่อนอยู่'
+                  : '🙈 Hidden'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onLock}
@@ -670,6 +712,35 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
           canDelete={true}
         />
       </div>
+
+      {/* 0B. Auto-Weighted Team Stars & Manual Mentor Bonus System */}
+      {onApplyTeamStarsState && (
+        <div id="creator-team-stars" className="no-print">
+          <TeamStarsManagerPanel
+            members={state.members}
+            settings={state.settings}
+            now={now}
+            lang={lang}
+            actorName="พี่กิ๊ก (Creator)"
+            onApplyTeamStarsState={onApplyTeamStarsState}
+            onShowAlert={onShowAlert}
+            collapsed={Boolean(hiddenSections.teamStars)}
+            onToggleCollapse={() => toggleSection('teamStars')}
+          />
+        </div>
+      )}
+
+      {/* 0A. RECURRING WEEKLY / DATE KIDS AWAY FROM FOUNDATION SCHEDULE */}
+      <KidAwayScheduleManager
+        kids={allKids}
+        settings={state.settings}
+        now={now}
+        lang={lang}
+        onUpdateSettings={onUpdateSettings}
+        onShowAlert={onShowAlert}
+        isCollapsed={Boolean(hiddenSections.kidAwaySchedule)}
+        onToggleCollapse={() => toggleSection('kidAwaySchedule')}
+      />
 
       {/* 0. CREATOR DAILY SECRET CODE FOR KIDS WHEN STAFF ARE AWAY */}
       {(() => {
@@ -1885,6 +1956,108 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                 </div>
               </div>
             )}
+          </section>
+        );
+      })()}
+
+      {/* 1E. Multi-Mode Mystery Board Creator Visibility Switch */}
+      {(() => {
+        const boardShown = Boolean(state.settings.showMysteryBoard);
+        const boardCount = (state.mysteryBoards ?? []).length;
+        return (
+          <section
+            className={`no-print rounded-[28px] border-2 p-4 sm:p-5 pastel-shadow ${
+              boardShown
+                ? 'border-[#C7B3F2] bg-gradient-to-r from-[#FAF4FF] to-[#FFF6FA]'
+                : 'border-[#E6D6F5] bg-gradient-to-r from-[#FDFBFF] to-[#FFFDF9]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xl">🎁</span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#3D322C]">
+                    {lang === 'th'
+                      ? 'เกมเปิดแผ่นป้าย (Multi-Mode Mystery Board)'
+                      : 'Multi-Mode Mystery Board'}
+                  </h3>
+                  <span
+                    className={`rounded-xl px-2.5 py-0.5 text-xs font-extrabold ${
+                      boardShown
+                        ? 'bg-[#114A42] text-white'
+                        : 'bg-[#6B21A8] text-white'
+                    }`}
+                  >
+                    {boardShown
+                      ? lang === 'th'
+                        ? '👁️ กำลังโชว์ที่หน้าแรก & หน้าพี่เลี้ยง'
+                        : '👁️ SHOWN ON HOME & STAFF'
+                      : lang === 'th'
+                      ? '🙈 ซ่อนไว้เฉพาะหน้าผู้สร้าง'
+                      : '🙈 HIDDEN IN CREATOR MODE'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#6E5C52]">
+                  {boardShown
+                    ? lang === 'th'
+                      ? `ปุ่มเข้าเล่นเกมเปิดแผ่นป้ายกำลังแสดงให้ทุกคนกดเข้าเล่นได้ที่หน้าแรกและหน้าพี่เลี้ยง (มีกระดานกิจกรรมที่บันทึกไว้ ${boardCount} รายการ)`
+                      : `Mystery Board launcher is visible on the Home & Staff screens (${boardCount} saved events).`
+                    : lang === 'th'
+                    ? `ขณะนี้เกมเปิดแผ่นป้ายถูกซ่อนไว้เฉพาะในหน้าผู้สร้างเท่านั้น (หน้าแรกและหน้าพี่เลี้ยงจะมองไม่เห็นจนกว่าผู้สร้างจะกดโชว์ · มี ${boardCount} กิจกรรม)`
+                    : `Mystery Board is hidden from Home & Staff screens. Only you can open it here until you turn visibility ON (${boardCount} saved events).`}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onOpenMysteryBoard && (
+                  <button
+                    type="button"
+                    onClick={onOpenMysteryBoard}
+                    className="min-h-[42px] rounded-xl border border-[#D3B6F2] bg-white hover:bg-[#F6EDFF] px-4 py-2 text-xs sm:text-sm font-extrabold text-[#552C6D] cursor-pointer transition-colors"
+                  >
+                    🎮 {lang === 'th' ? 'เข้าเล่น / จัดการเกมเปิดแผ่นป้าย' : 'Open Mystery Board'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !boardShown;
+                    onUpdateSettings({ showMysteryBoard: next });
+                    onShowAlert({
+                      icon: next ? '👁️🎁' : '🙈🎁',
+                      title: next
+                        ? lang === 'th'
+                          ? 'โชว์เกมเปิดแผ่นป้ายบนหน้าแรกแล้ว!'
+                          : 'Mystery Board Shown!'
+                        : lang === 'th'
+                        ? 'ซ่อนเกมเปิดแผ่นป้ายไว้ที่หน้าผู้สร้างแล้ว'
+                        : 'Mystery Board Hidden in Creator Mode',
+                      message: next
+                        ? lang === 'th'
+                          ? 'ตอนนี้ปุ่ม "🎁 เกมเปิดแผ่นป้าย" แสดงที่หน้าแรกและหน้าพี่เลี้ยงเรียบร้อยแล้วค่ะ'
+                          : 'The Mystery Board button is now visible on Home and Staff screens.'
+                        : lang === 'th'
+                        ? 'ซ่อนปุ่มออกจากหน้าแรกและหน้าพี่เลี้ยงแล้ว โดยผู้สร้างยังเข้าใช้งานได้จากหน้าผู้สร้างตลอดเวลาค่ะ'
+                        : 'Hidden from Home and Staff screens. You can still open or show it anytime from Creator Mode.',
+                      tone: next ? 'mint' : 'lavender',
+                    });
+                  }}
+                  className={`min-h-[42px] rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold cursor-pointer transition-colors shadow-2xs ${
+                    boardShown
+                      ? 'bg-[#6B21A8] hover:bg-[#581C87] text-white'
+                      : 'bg-[#114A42] hover:bg-[#0B3630] text-white'
+                  }`}
+                >
+                  {boardShown
+                    ? lang === 'th'
+                      ? '🙈 กดไม่โชว์ (ซ่อนไว้หน้าผู้สร้าง)'
+                      : '🙈 Hide from Home & Staff'
+                    : lang === 'th'
+                    ? '👁️ กดโชว์ที่หน้าแรก & พี่เลี้ยง'
+                    : '👁️ Show on Home & Staff'}
+                </button>
+              </div>
+            </div>
           </section>
         );
       })()}

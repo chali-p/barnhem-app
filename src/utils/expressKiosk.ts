@@ -356,7 +356,7 @@ export function evaluateOneTapGoToSchool(
   const eco = getEconomyConfig(settings);
   const earlyBonus = eco.early15MinBonusStars;
   const isHolidayToday = isPublicHoliday(now, Boolean(settings?.isPublicHolidayToday));
-  const isAwayToday = isKidAwayOnDate(kid, todayKey);
+  const isAwayToday = isKidAwayOnDate(kid, todayKey, settings);
 
   const appendStarTx = (prev: Member, amount: number, reason: string, patch: Partial<Member>): Member => ({
     ...prev,
@@ -791,8 +791,13 @@ export function evaluateOneTapGoToSchool(
     };
   }
 
-  // Group 1 (Elementary - Van <= 07:01)
-  if (kid.group === 1) {
+  const schoolCfg =
+    getEffectiveHomeQuickActions(settings, true).find((a) => a.id === 'morning_school') ??
+    HOME_QUICK_ACTIONS.find((a) => a.id === 'morning_school')!;
+  const hasConfiguredMorningSchool = Boolean(settings?.timedCommandSchedule?.morning_school);
+
+  // Group 1 legacy fallback (when morning_school schedule is completely unconfigured)
+  if (!hasConfiguredMorningSchool && kid.group === 1) {
     const onTime = mins <= 7 * 60 + 1;
     const isEarly15 = onTime && mins <= 6 * 60 + 46 && earlyBonus > 0;
     const streakUpdate = onTime ? applyMorningStreakOnTime(kid, now) : null;
@@ -833,8 +838,8 @@ export function evaluateOneTapGoToSchool(
     };
   }
 
-  // Group 3 (College / Internship - No morning fine)
-  if (kid.group === 3) {
+  // Group 3 legacy fallback (when morning_school schedule is completely unconfigured)
+  if (!hasConfiguredMorningSchool && kid.group === 3) {
     const isEarly15 = mins <= 7 * 60 + 15 && earlyBonus > 0;
     const stars = 10 + (isEarly15 ? earlyBonus : 0);
     const schoolDeduct = applyDailySchoolDeduction(kid, now, settings, false, isSickToday);
@@ -868,11 +873,8 @@ export function evaluateOneTapGoToSchool(
     };
   }
 
-  // Group 2 / Default (On time <= deadlineMins, late ceiling 08:00)
-  const schoolCfg =
-    getEffectiveHomeQuickActions(settings, true).find((a) => a.id === 'morning_school') ??
-    HOME_QUICK_ACTIONS.find((a) => a.id === 'morning_school')!;
-  const deadlineMins = schoolCfg.deadlineMins ?? 7 * 60 + 21;
+  // Configured Go-To-School evaluation (Group 1 + โบว์: <= deadlineMins +10⭐, past deadline per_minute_fine_thb)
+  const deadlineMins = schoolCfg.deadlineMins ?? 7 * 60 + 1;
   const rewardStars = Math.max(0, Math.round(schoolCfg.rewardStars ?? 10));
   const schoolDeduct = applyDailySchoolDeduction(kid, now, settings, false, isSickToday);
   if (mins <= deadlineMins) {
@@ -918,7 +920,10 @@ export function evaluateOneTapGoToSchool(
   const minsLate = Math.max(1, cappedMins - deadlineMins);
   const pastCeiling = mins > SCHOOL_LATE_CEILING;
   const preset = schoolCfg.penaltyPreset ?? 'per_minute_fine_thb';
-  const maxPerMinFine = /สูงสุด\s*20|max\s*20/i.test(schoolCfg.penaltyNote ?? '') ? 20 : 50;
+  const maxFineMatch = (schoolCfg.penaltyNote ?? '').match(/สูงสุด\s*(\d+)|max\s*(\d+)/i);
+  const maxPerMinFine = maxFineMatch
+    ? Math.max(5, Number(maxFineMatch[1] || maxFineMatch[2]) || 20)
+    : 20;
   const fine =
     isSickToday || isAwayToday
       ? 0
@@ -1010,7 +1015,9 @@ export function evaluateOneTapGoToSchool(
     bannerSubtitle:
       lang === 'th'
         ? `${schoolDeduct.deducted ? `กระปุกหมู -${schoolDeduct.amount} ฿ · ` : ''}${
-            fine > 0 ? `เกิน 07:21 น. บันทึกค่าปรับ ${fine} ฿ เข้ากระปุกทองคำแล้ว` : 'เดินทางปลอดภัยนะคะ'
+            fine > 0
+              ? `เกิน ${minsToHHMM(deadlineMins)} น. บันทึกค่าปรับ ${fine} ฿ เข้ากระปุกทองคำแล้ว`
+              : 'เดินทางปลอดภัยนะคะ'
           }`
         : 'School check-in saved!',
     updatedKid: updated,
@@ -1500,25 +1507,25 @@ export const HOME_QUICK_ACTIONS: HomeQuickActionConfig[] = [
   {
     id: 'morning_school',
     emoji: '🚌',
-    startMins: 6 * 60 + 30,
+    startMins: 6 * 60 + 50,
     endMins: 7 * 60 + 30,
-    earlyGraceMins: 10,
-    deadlineMins: 7 * 60 + 21,
+    earlyGraceMins: 0,
+    deadlineMins: 7 * 60 + 1,
     rewardStars: 10,
     penaltyPreset: 'per_minute_fine_thb',
-    penaltyNote: 'ปรับนาทีละ 5 บาท (สูงสุด 50 บ.)',
+    penaltyNote: 'ปรับนาทีละ 5 บาท (สูงสุด 20 บ.)',
     commandType: 'routine',
-    defaultAuthMode: 'staff_pin',
+    defaultAuthMode: 'self_tap',
     enabled: true,
     hidden: false,
-    windowLabelTh: '06:30–07:30 น.',
-    windowLabelEn: '06:30–07:30',
-    titleTh: 'ไปโรงเรียน',
-    titleEn: 'Go to School',
-    descriptionTh: 'เช็คอินขึ้นรถตู้ / ออกเดินทางไปโรงเรียนหรือฝึกงาน',
-    descriptionEn: 'Check in boarding van / leaving for school or internship.',
-    tapLabelTh: '🚌 ไปโรงเรียน',
-    tapLabelEn: '🚌 Go to School',
+    windowLabelTh: '06:50–07:30 น.',
+    windowLabelEn: '06:50–07:30',
+    titleTh: 'ไปโรงเรียนเด็กเล็ก',
+    titleEn: 'Go to School (Younger)',
+    descriptionTh: 'เช็คอินขึ้นรถตู้ / โรงเรียนวัดเมืองใหม่และพี่โบ',
+    descriptionEn: "School van check-in / Wat Mueang Mai School & P'Bow",
+    tapLabelTh: '🚌 ไปโรงเรียนเด็กเล็ก',
+    tapLabelEn: '🚌 Go to School (Younger)',
     doneLabelTh: '✅ ไปแล้ว',
     doneLabelEn: '✅ Checked',
   },
@@ -2992,7 +2999,7 @@ export function evaluateOneTapHomeAction(
   const todayKey = getDateKey(now);
   const eco = getEconomyConfig(settings);
   const earlyBonus = eco.early15MinBonusStars;
-  const isAwayToday = isKidAwayOnDate(kid, todayKey);
+  const isAwayToday = isKidAwayOnDate(kid, todayKey, settings);
 
   const appendStarTx = (prev: Member, amount: number, reason: string, patch: Partial<Member>): Member => ({
     ...prev,
@@ -3703,7 +3710,9 @@ export function evaluateOneTapHomeAction(
       latePenaltyPatch = { ...latePenaltyPatch, lateFineThb: latePenaltyPatch.lateFineThb + lateFineThb };
     } else if (preset === 'per_minute_fine_thb') {
       const lateMins = Math.max(1, mins - deadlineMins);
-      lateFineThb = Math.min(50, lateMins * 5);
+      const capMatch = penaltySummary.match(/สูงสุด\s*(\d+)|max\s*(\d+)/i);
+      const maxCap = capMatch ? Math.max(5, Number(capMatch[1] || capMatch[2]) || 50) : 50;
+      lateFineThb = Math.min(maxCap, lateMins * 5);
       latePenaltyPatch = { ...latePenaltyPatch, lateFineThb: latePenaltyPatch.lateFineThb + lateFineThb };
     } else if (preset === 'no_phone_today_1830') {
       latePenaltyPatch = { ...latePenaltyPatch, phoneConfiscatedUntil1830Date: todayKey };
@@ -4100,7 +4109,7 @@ export function evaluateOneTapCustomCommand(
       morningDressedConfirmed: true,
       vanOrMorningChecked: true,
     };
-    if (pastDeadline && !isKidAwayOnDate(kid, getDateKey(now))) {
+    if (pastDeadline && !isKidAwayOnDate(kid, getDateKey(now), settings)) {
       const ceiling = Math.max((cmd.deadlineMins ?? 7 * 60 + 21) + 15, 8 * 60);
       const minsLate = Math.max(1, Math.min(mins, ceiling) - (cmd.deadlineMins ?? 7 * 60 + 21));
       const maxFine = /สูงสุด\s*20|max\s*20/i.test(cmd.penaltyNote ?? '') ? 20 : 50;
@@ -4112,7 +4121,7 @@ export function evaluateOneTapCustomCommand(
     }
   } else if (isReturnPhoneCustom) {
     nextDaily = { ...kid.daily, phoneReturnedChecked: true };
-    if (pastDeadline && !isKidAwayOnDate(kid, getDateKey(now))) {
+    if (pastDeadline && !isKidAwayOnDate(kid, getDateKey(now), settings)) {
       nextPenalty = {
         ...kid.penalty,
         fridayFreeDayDeductedCount: kid.penalty.fridayFreeDayDeductedCount + 1,

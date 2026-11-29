@@ -12,12 +12,14 @@ import { sanitizeSecretPolls } from './expressKiosk';
 import {
   migrateFreeDayFridayToSaturday,
   migrateHolidayAfternoonPhoneCommand,
+  migrateYoungerSchoolWatMueangMaiCommand,
 } from './loginCommandsPreset';
 import { ensureCurrentWeekAllowance } from './piggyBank';
 import {
   applyOneTimeZeroStarMigration,
   CLEAR_STARS_ZERO_NOV28_STORAGE_KEY,
 } from './starResetMigration';
+import { rolloverTeamRoundIfNewDay } from './teamStars';
 import { getDateKey } from './timeRules';
 
 const STORAGE_KEY = 'barnhem_super_app_v1';
@@ -130,8 +132,15 @@ export function loadAppState(): AppState {
     };
     const { settings: storePhoneMigrated, changed: didMigrateStorePhone } =
       migrateHolidayAfternoonPhoneCommand(rawMergedSettings, mergedMembers);
-    const { settings: migratedSettings, changed: didMigrateFreeDay } =
+    const { settings: freeDayMigrated, changed: didMigrateFreeDay } =
       migrateFreeDayFridayToSaturday(storePhoneMigrated);
+    const { settings: migratedSettings, changed: didMigrateYoungerSchool } =
+      migrateYoungerSchoolWatMueangMaiCommand(freeDayMigrated, mergedMembers);
+    const {
+      members: rolledMembers,
+      settings: rolledSettings,
+      changed: didRolloverTeamRound,
+    } = rolloverTeamRoundIfNewDay(mergedMembers, migratedSettings, new Date());
 
     const sanitizedPolls = sanitizeSecretPolls(
       Array.isArray(parsed.polls)
@@ -146,7 +155,7 @@ export function loadAppState(): AppState {
       : sanitizedPolls;
 
     const nextState: AppState = {
-      members: mergedMembers,
+      members: rolledMembers,
       shopItems: mergedShop,
       sickReports: Array.isArray(parsed.sickReports) ? parsed.sickReports : [],
       snackBills: Array.isArray(parsed.snackBills) ? parsed.snackBills : [],
@@ -177,14 +186,17 @@ export function loadAppState(): AppState {
         Array.isArray(parsed.weeklyActivityLogs) ? parsed.weeklyActivityLogs : [],
         new Date()
       ),
-      settings: migratedSettings,
+      mysteryBoards: Array.isArray(parsed.mysteryBoards) ? parsed.mysteryBoards : [],
+      settings: rolledSettings,
       lastSyncedAt: parsed.lastSyncedAt ?? null,
     };
     if (
       applyBatchNov25 ||
       didMigrateStorePhone ||
       didMigrateFreeDay ||
+      didMigrateYoungerSchool ||
       didMigrateZeroStars ||
+      didRolloverTeamRound ||
       shouldSeedUrgentFreeday
     ) {
       try {

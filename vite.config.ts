@@ -18,10 +18,24 @@ export default defineConfig(({mode}) => {
   const supabaseAnonKey =
     rawAnonKey === 'MY_EXTERNAL_SUPABASE_ANON_KEY' ? '' : rawAnonKey;
 
+  const rawStorageBucket =
+    env.BARNHEM_STORAGE_BUCKET ||
+    env.VITE_BARNHEM_STORAGE_BUCKET ||
+    env.VITE_SUPABASE_STORAGE_BUCKET ||
+    env.SUPABASE_STORAGE_BUCKET ||
+    '';
+  const supabaseStorageBucket =
+    !rawStorageBucket ||
+    rawStorageBucket === 'MY_BARNHEM_STORAGE_BUCKET' ||
+    rawStorageBucket.startsWith('MISSING_SECRET')
+      ? 'project_new_media'
+      : rawStorageBucket;
+
   return {
     define: {
       __SUPABASE_URL__: JSON.stringify(supabaseUrl),
       __SUPABASE_ANON_KEY__: JSON.stringify(supabaseAnonKey),
+      __SUPABASE_STORAGE_BUCKET__: JSON.stringify(supabaseStorageBucket),
     },
     plugins: [
       react(),

@@ -1,9 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { KidGroup, Language, Member, ModalAlertPayload } from '../types/barnhem';
+import { KidGroup, Language, Member, ModalAlertPayload, TeamStarConfig } from '../types/barnhem';
+import {
+  formatStarCount,
+  getEffectiveTeamStarConfig,
+  getKidStarBreakdown,
+  roundStarValue,
+} from '../utils/teamStars';
 
 interface KidStarSummaryViewProps {
   orgName: string;
   kids: Member[];
+  teamStarConfig?: TeamStarConfig;
+  now?: Date;
   lang: Language;
   onShowAlert: (payload: ModalAlertPayload) => void;
   onBackHome: () => void;
@@ -30,6 +38,8 @@ const GROUP_LABELS: Record<KidGroup, { th: string; en: string; badgeCls: string 
 export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
   orgName,
   kids,
+  teamStarConfig,
+  now,
   lang,
   onShowAlert,
   onBackHome,
@@ -40,9 +50,14 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
   const [expandedKidId, setExpandedKidId] = useState<string | null>(null);
   const [copiedJustNow, setCopiedJustNow] = useState(false);
 
+  const effectiveTeamConfig = useMemo(
+    () => getEffectiveTeamStarConfig(teamStarConfig ? { teamStarConfig } : undefined, now ?? new Date()),
+    [teamStarConfig, now]
+  );
+
   const stats = useMemo(() => {
-    const totalStars = kids.reduce((sum, k) => sum + (k.stars ?? 0), 0);
-    const avgStars = kids.length > 0 ? Math.round(totalStars / kids.length) : 0;
+    const totalStars = roundStarValue(kids.reduce((sum, k) => sum + (k.stars ?? 0), 0));
+    const avgStars = kids.length > 0 ? roundStarValue(totalStars / kids.length) : 0;
     const sorted = [...kids].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0));
     const topKid = sorted[0] ?? null;
     return { totalStars, avgStars, topKid };
@@ -81,16 +96,19 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
   const summaryText = useMemo(() => {
     const lines = [
       `⭐ สรุปยอดดาวสะสมของเด็กๆ ทั้งหมด (${orgName})`,
-      `👧👦 จำนวน ${displayedKids.length} คน · รวมทั้งหมด ${displayedKids
-        .reduce((s, k) => s + (k.stars ?? 0), 0)
-        .toLocaleString()} ⭐`,
+      `👧👦 จำนวน ${displayedKids.length} คน · รวมทั้งหมด ${formatStarCount(
+        displayedKids.reduce((s, k) => s + (k.stars ?? 0), 0)
+      )} ⭐`,
       '',
     ];
     displayedKids.forEach((k, idx) => {
-      lines.push(`${idx + 1}. ${k.emoji} ${k.nickname} (${k.fullName}): ${(k.stars ?? 0).toLocaleString()} ⭐`);
+      const bd = getKidStarBreakdown(k, effectiveTeamConfig);
+      lines.push(
+        `${idx + 1}. ${k.emoji} ${k.nickname} (${k.fullName}): รวม ${formatStarCount(bd.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(bd.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(bd.mentorBonusTotal)} ดวง)`
+      );
     });
     return lines.join('\n').slice(0, 1800);
-  }, [displayedKids, orgName]);
+  }, [displayedKids, effectiveTeamConfig, orgName]);
 
   const handleCopySummary = async () => {
     try {
@@ -192,7 +210,7 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
               ⭐ {lang === 'th' ? 'ยอดดาวรวมทั้งหมด' : 'Total Stars'}
             </div>
             <div className="text-2xl font-extrabold text-[#6B4800] tabular-nums mt-0.5">
-              {stats.totalStars.toLocaleString()}
+              {formatStarCount(stats.totalStars)}
             </div>
           </div>
 
@@ -201,7 +219,7 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
               📊 {lang === 'th' ? 'เฉลี่ยต่อคน' : 'Average / Kid'}
             </div>
             <div className="text-2xl font-extrabold text-[#114A42] tabular-nums mt-0.5">
-              {stats.avgStars.toLocaleString()} ⭐
+              {formatStarCount(stats.avgStars)} ⭐
             </div>
           </div>
 
@@ -211,7 +229,7 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
             </div>
             <div className="text-base sm:text-lg font-extrabold text-[#8B1D36] truncate mt-1 tabular-nums">
               {stats.topKid
-                ? `${stats.topKid.emoji} ${stats.topKid.nickname} (${(stats.topKid.stars ?? 0).toLocaleString()} ⭐)`
+                ? `${stats.topKid.emoji} ${stats.topKid.nickname} (${formatStarCount(stats.topKid.stars ?? 0)} ⭐)`
                 : '—'}
             </div>
           </div>
@@ -289,6 +307,7 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
               const groupMeta = kid.group ? GROUP_LABELS[kid.group] : null;
               const isExpanded = expandedKidId === kid.id;
               const recentHistory = (kid.starHistory ?? []).slice(0, 6);
+              const breakdown = getKidStarBreakdown(kid, effectiveTeamConfig);
 
               return (
                 <div
@@ -323,7 +342,7 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
                       className="rounded-2xl border border-[#F2DA84] bg-[#FFF7D6] hover:bg-[#FCEFA8] px-3.5 py-2 text-right cursor-pointer shrink-0 transition-colors"
                     >
                       <div className="text-base sm:text-lg font-extrabold text-[#6B4800] tabular-nums leading-tight">
-                        {(kid.stars ?? 0).toLocaleString()} ⭐
+                        {formatStarCount(breakdown.totalStars)} ⭐
                       </div>
                       <div className="text-[10px] font-bold text-[#8A5A10]">
                         {isExpanded
@@ -337,8 +356,36 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
                     </button>
                   </div>
 
+                  {/* Exact Primary Tasks vs Manual Mentor Bonus Breakdown */}
+                  <div className="rounded-xl border border-[#F0E3C6] bg-[#FFFDF4] px-3 py-1.5 text-[11px] font-bold text-[#5E4E45] tabular-nums">
+                    {lang === 'th'
+                      ? `รวม ${formatStarCount(breakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(breakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(breakdown.mentorBonusTotal)} ดวง)`
+                      : `Total ${formatStarCount(breakdown.totalStars)} ⭐ (Primary ${formatStarCount(breakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(breakdown.mentorBonusTotal)})`}
+                  </div>
+
                   {isExpanded && (
-                    <div className="rounded-xl border border-[#F2E9DF] bg-white p-3 space-y-1.5">
+                    <div className="rounded-xl border border-[#F2E9DF] bg-white p-3 space-y-2.5">
+                      {breakdown.mentorBonuses.length > 0 && (
+                        <div className="rounded-lg border border-[#F5D6E0] bg-[#FFF8FB] p-2 space-y-1">
+                          <div className="text-[11px] font-extrabold text-[#7B2E3B]">
+                            🌟 {lang === 'th' ? 'ประวัติดาวพิเศษจากพี่เลี้ยง' : 'Mentor Bonus History'}
+                          </div>
+                          {breakdown.mentorBonuses.slice(0, 4).map((mb) => (
+                            <div
+                              key={mb.id}
+                              className="flex items-center justify-between gap-2 text-[11px] text-[#3D322C]"
+                            >
+                              <span className="truncate">
+                                {mb.note} · <span className="text-[#7B695F]">{mb.mentorName}</span>
+                              </span>
+                              <span className="font-extrabold text-[#114A42] shrink-0 tabular-nums">
+                                +{formatStarCount(mb.amount)} ⭐
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <div className="text-[11px] font-extrabold text-[#5E4E45]">
                         🕒 {lang === 'th' ? 'ประวัติดาวล่าสุด' : 'Recent Star History'}
                       </div>
@@ -374,7 +421,7 @@ export const KidStarSummaryView: React.FC<KidStarSummaryViewProps> = ({
                                   tx.amount >= 0 ? 'text-[#114A42]' : 'text-[#8B1D36]'
                                 }`}
                               >
-                                {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} ⭐
+                                {tx.amount >= 0 ? `+${formatStarCount(tx.amount)}` : formatStarCount(tx.amount)} ⭐
                               </span>
                             </div>
                           ))}

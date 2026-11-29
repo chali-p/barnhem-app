@@ -10,7 +10,7 @@ import {
   minsToHHMM,
   resolveSaturdayLatePenaltyFromPolls,
 } from './expressKiosk';
-import { isKidAwayOnDate } from './piggyBank';
+import { getKidAwaySummary, isKidAwayOnDate } from './piggyBank';
 import { getDateKey, getMinutesOfDay, isPublicHoliday } from './timeRules';
 
 export type ShiftSlotKey = 'shift_morning' | 'shift_afternoon' | 'shift_night';
@@ -90,7 +90,8 @@ export function evaluateKidStepReminders(
   const todayKey = getDateKey(now);
   const isWeekend = day === 0 || day === 6;
   const isHoliday = isPublicHoliday(now, isPublicHolidayToday);
-  const isAwayToday = isKidAwayOnDate(kid, todayKey);
+  const awaySummary = getKidAwaySummary(kid, todayKey, settings);
+  const isAwayToday = isKidAwayOnDate(kid, todayKey, settings);
   const isSchoolDay = day >= 1 && day <= 5 && !isHoliday;
   const SCHOOL_MORNING_CEILING = 8 * 60; // 08:00 น. เพดานเวลาสายวันไปโรงเรียน
   const PHONE_RETURN_CEILING = 23 * 60; // 23:00 น. เพดานคืนโทรศัพท์หลัง 22:45
@@ -944,7 +945,7 @@ export function evaluateKidStepReminders(
   const shouldAutoPop = !isAwayToday && Boolean(nextStep || penaltyInstructions.length > 0);
 
   const badgeTextTh = isAwayToday
-    ? `🏡 ลาพักถึง ${kid.allowance?.awayUntilDateKey}`
+    ? awaySummary.badgeTh || `🏡 ลาพักถึง ${kid.allowance?.awayUntilDateKey}`
     : hasOverdueOrPenalty
     ? '🚨 มีสเตปสาย / คำสั่งวินัย'
     : nextStep?.approachingDeadline
@@ -954,7 +955,7 @@ export function evaluateKidStepReminders(
     : '✅ ครบ 3 กะแล้ว';
 
   const badgeTextEn = isAwayToday
-    ? `🏡 On Leave Until ${kid.allowance?.awayUntilDateKey}`
+    ? awaySummary.badgeEn || `🏡 On Leave Until ${kid.allowance?.awayUntilDateKey}`
     : hasOverdueOrPenalty
     ? '🚨 Overdue / Penalty'
     : nextStep?.approachingDeadline

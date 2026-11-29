@@ -12,6 +12,7 @@ import { KidStarSummaryView } from './components/KidStarSummaryView';
 import { KidSupplyRequestView } from './components/KidSupplyRequestView';
 import { MagicDoorView } from './components/MagicDoorView';
 import { ManagerView } from './components/ManagerView';
+import { MysteryBoardView } from './components/MysteryBoardView';
 import { PlatformPortalView } from './components/PlatformPortalView';
 import { ShortcutManualView } from './components/ShortcutManualView';
 import { StaffSystemGuideView } from './components/StaffSystemGuideView';
@@ -64,6 +65,7 @@ import {
   LostFoundItem,
   Member,
   ModalAlertPayload,
+  MysteryBoardEvent,
   OutingTrip,
   PastelTheme,
   PrivateCareMessage,
@@ -118,6 +120,10 @@ import {
 } from './utils/starResetMigration';
 import { FESTIVAL_CATALOG, getActiveFestival } from './utils/festivalAndEvents';
 import { getFestivalHomeTheme } from './utils/festivalThemes';
+import {
+  grantManualMentorBonusToKid,
+  rolloverTeamRoundIfNewDay,
+} from './utils/teamStars';
 import { getDateKey, getEffectiveNow } from './utils/timeRules';
 
 const THEME_OPTIONS: { id: PastelTheme; swatch: string; labelTh: string; labelEn: string }[] = [
@@ -712,14 +718,20 @@ export default function App() {
           (m) => m.role === 'kid' && m.allowance?.weekKey !== currentWeekKey
         );
         const needsLogRetentionPrune = hasExpiredWeeklyActivityLogs(prev.weeklyActivityLogs, current);
-        if (!needsDailyReset && !needsWeekRollover && !needsLogRetentionPrune) return prev;
+        const rolledTeamCheck = rolloverTeamRoundIfNewDay(prev.members, prev.settings, current);
+        if (!needsDailyReset && !needsWeekRollover && !needsLogRetentionPrune && !rolledTeamCheck.changed) {
+          return prev;
+        }
+        const baseMembers = rolledTeamCheck.changed ? rolledTeamCheck.members : prev.members;
+        const nextSettings = rolledTeamCheck.changed ? rolledTeamCheck.settings : prev.settings;
         const next: AppState = {
           ...prev,
-          members: prev.members.map((m) => {
+          settings: nextSettings,
+          members: baseMembers.map((m) => {
             let nextMember =
               m.daily.dateKey === todayKey ? m : { ...m, daily: createEmptyDaily(todayKey, m.daily) };
             if (nextMember.role === 'kid' && nextMember.allowance?.weekKey !== currentWeekKey) {
-              const { allowance } = ensureCurrentWeekAllowance(nextMember, current, prev.settings);
+              const { allowance } = ensureCurrentWeekAllowance(nextMember, current, nextSettings);
               nextMember = { ...nextMember, allowance };
             }
             return nextMember;
@@ -1018,6 +1030,7 @@ export default function App() {
         goldenPoolLogs: [],
         staffLeaves: [],
         weeklyActivityLogs: [],
+        mysteryBoards: [],
       };
       await syncStateDiffToCloud(emptyPrev, stateRef.current, user);
       pendingRetryBaseStateRef.current = null;
@@ -1848,6 +1861,26 @@ export default function App() {
     [commitStateChange, lang, now, showAlert]
   );
 
+  const handleApplyTeamStarsState = useCallback(
+    (
+      updater: (prevSettings: AppSettings, prevMembers: Member[]) => {
+        settings: AppSettings;
+        members: Member[];
+      },
+      eventLabel: string
+    ) => {
+      commitStateChange((prev) => {
+        const result = updater(prev.settings, prev.members);
+        return {
+          ...prev,
+          settings: result.settings,
+          members: result.members,
+        };
+      }, eventLabel);
+    },
+    [commitStateChange]
+  );
+
   const handleAddGoldenPoolPayout = useCallback(
     (amountThb: number, reason: string, recordedBy: string) => {
       const cleanAmt = Math.max(1, Math.round(amountThb));
@@ -2585,6 +2618,97 @@ export default function App() {
     [commitStateChange, now]
   );
 
+  const handleSaveMysteryBoard = useCallback(
+    (board: MysteryBoardEvent, eventLabel: string) => {
+      commitStateChange(
+        (prev) => {
+          const existing = prev.mysteryBoards ?? [];
+          const exists = existing.some((b) => b.id === board.id);
+          const nextBoards = exists
+            ? existing.map((b) => (b.id === board.id ? board : b))
+            : [board, ...existing];
+          return {
+            ...prev,
+            mysteryBoards: nextBoards,
+          };
+        },
+        eventLabel
+      );
+    },
+    [commitStateChange]
+  );
+
+  const handleDeleteMysteryBoard = useCallback(
+    (boardId: string) => {
+      commitStateChange(
+        (prev) => ({
+          ...prev,
+          mysteryBoards: (prev.mysteryBoards ?? []).filter((b) => b.id !== boardId),
+        }),
+        'Delete Mystery Board'
+      );
+    },
+    [commitStateChange]
+  );
+
+  const handleAwardMysteryStars = useCallback(
+    (
+      boardId: string,
+      tileId: string,
+      kidId: string,
+      starAmount: number,
+      eventTitle: string
+    ) => {
+      const actor = loggedInStaff
+        ? `พี่เลี้ยง (${loggedInStaff.nickname})`
+        : creatorUnlocked
+        ? 'พี่กิ๊ก (Creator)'
+        : 'พี่เลี้ยง / ผู้ดูแล';
+      commitStateChange(
+        (prev) => {
+          const targetBoard = (prev.mysteryBoards ?? []).find((b) => b.id === boardId);
+          const targetTile = targetBoard?.tiles.find((t) => t.id === tileId);
+          const targetKid = prev.members.find((m) => m.id === kidId && m.role === 'kid');
+          if (!targetBoard || !targetTile || !targetKid || targetTile.starsSentToProfile) {
+            return prev;
+          }
+          const updatedKid = grantManualMentorBonusToKid(
+            targetKid,
+            starAmount,
+            `เกมเปิดแผ่นป้าย: ${eventTitle}`,
+            actor,
+            now
+          );
+          return {
+            ...prev,
+            members: prev.members.map((m) => (m.id === kidId ? updatedKid : m)),
+            mysteryBoards: (prev.mysteryBoards ?? []).map((b) =>
+              b.id !== boardId
+                ? b
+                : {
+                    ...b,
+                    updatedAt: now.toISOString(),
+                    tiles: b.tiles.map((t) =>
+                      t.id === tileId
+                        ? {
+                            ...t,
+                            starsSentToProfile: true,
+                            starsSentAt: now.toISOString(),
+                            starsSentToMemberId: kidId,
+                            starsSentToName: targetKid.nickname,
+                          }
+                        : t
+                    ),
+                  }
+            ),
+          };
+        },
+        'Award Mystery Board Stars'
+      );
+    },
+    [commitStateChange, creatorUnlocked, loggedInStaff, now]
+  );
+
   const handleAutoLoginRole = (
     target:
       | Member
@@ -2598,9 +2722,14 @@ export default function App() {
       | 'house_rules_guide'
       | 'staff_system_guide'
       | 'shortcut_manual'
+      | 'mystery_board'
   ) => {
     setSelectedKidId(null);
     setReturnToManagerAfterKid(false);
+    if (target === 'mystery_board') {
+      setMode('mystery_board');
+      return;
+    }
     if (target === 'shortcut_manual') {
       setMode('shortcut_manual');
       return;
@@ -2760,17 +2889,28 @@ export default function App() {
       {!isCleanHomeScreen && mode !== 'magic_door' && (
         <header className="no-print sticky top-0 z-30 border-b border-[#EBD8C3] bg-[#FFFDF9]/90 backdrop-blur-md">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('magic_door');
-                setSelectedKidId(null);
-                setReturnToManagerAfterKid(false);
-              }}
-              className="min-h-[40px] rounded-2xl bg-white border border-[#EBD8C3] hover:bg-[#FADADD]/40 px-4 py-1.5 text-sm font-bold text-[#3D322C] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              ← {lang === 'th' ? 'กลับหน้าแรก' : 'Back to Home'}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('magic_door');
+                  setSelectedKidId(null);
+                  setReturnToManagerAfterKid(false);
+                }}
+                className="min-h-[40px] rounded-2xl bg-white border border-[#EBD8C3] hover:bg-[#FADADD]/40 px-4 py-1.5 text-sm font-bold text-[#3D322C] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                ← {lang === 'th' ? 'กลับหน้าแรก' : 'Back to Home'}
+              </button>
+              {mode === 'mystery_board' && creatorUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => setMode('creator')}
+                  className="min-h-[40px] rounded-2xl bg-[#F5ECFF] border border-[#DFC7F2] hover:bg-[#EAD9FF] px-3.5 py-1.5 text-xs sm:text-sm font-extrabold text-[#552C6D] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  👑 {lang === 'th' ? 'กลับหน้าผู้สร้าง' : 'Creator Mode'}
+                </button>
+              )}
+            </div>
 
             <span className="text-sm sm:text-base font-bold text-[#3D322C] truncate">
               {mode === 'staff' && (lang === 'th' ? '👩‍🏫 โหมดพี่เลี้ยง' : '👩‍🏫 Staff Mode')}
@@ -2815,6 +2955,10 @@ export default function App() {
                 (lang === 'th'
                   ? '📖 คู่มือการใช้งาน & รวมรหัสลัด 0001–0009 (PIN 0000)'
                   : '📖 User Manual & Shortcut PINs 0001–0009 (PIN 0000)')}
+              {mode === 'mystery_board' &&
+                (lang === 'th'
+                  ? '🎁 เกมเปิดแผ่นป้าย (Multi-Mode Mystery Board)'
+                  : '🎁 Multi-Mode Mystery Board')}
             </span>
 
             <button
@@ -3129,6 +3273,8 @@ export default function App() {
             onClearWeeklyActivityLogs={handleClearWeeklyActivityLogs}
             onSaveReturnHomePhoto={handleSaveReturnHomePhoto}
             onDeleteReturnHomePhoto={handleDeleteReturnHomePhoto}
+            onApplyTeamStarsState={handleApplyTeamStarsState}
+            onOpenMysteryBoard={() => setMode('mystery_board')}
           />
         )}
 
@@ -3348,6 +3494,8 @@ export default function App() {
             }
             onSaveReturnHomePhoto={handleSaveReturnHomePhoto}
             onDeleteReturnHomePhoto={handleDeleteReturnHomePhoto}
+            onApplyTeamStarsState={handleApplyTeamStarsState}
+            onOpenMysteryBoard={() => setMode('mystery_board')}
           />
         )}
 
@@ -3370,6 +3518,8 @@ export default function App() {
           <KidStarSummaryView
             orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
             kids={state.members.filter((m) => m.role === 'kid')}
+            teamStarConfig={state.settings.teamStarConfig}
+            now={now}
             lang={lang}
             onShowAlert={showAlert}
             onBackHome={() => {
@@ -3570,6 +3720,26 @@ export default function App() {
               onShowAlert={showAlert}
             />
           </>
+        )}
+
+        {mode === 'mystery_board' && (
+          <MysteryBoardView
+            members={state.members}
+            boards={state.mysteryBoards ?? []}
+            now={now}
+            lang={lang}
+            actorName={
+              loggedInStaff
+                ? `พี่เลี้ยง (${loggedInStaff.nickname})`
+                : creatorUnlocked
+                ? 'พี่กิ๊ก (Creator)'
+                : 'พี่เลี้ยง / ผู้ดูแล'
+            }
+            onSaveBoard={handleSaveMysteryBoard}
+            onDeleteBoard={handleDeleteMysteryBoard}
+            onAwardMysteryStars={handleAwardMysteryStars}
+            onShowAlert={showAlert}
+          />
         )}
 
         {mode === 'portal' && (

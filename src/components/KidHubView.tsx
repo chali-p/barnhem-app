@@ -43,6 +43,7 @@ import {
   applyDailySchoolDeduction,
   computeGoldenPoolBalance,
   ensureCurrentWeekAllowance,
+  getKidAwaySummary,
   getKidEconomyConfig,
   isKidAwayOnDate,
 } from '../utils/piggyBank';
@@ -62,6 +63,12 @@ import {
   getTomorrowDateKey,
   isPublicHoliday,
 } from '../utils/timeRules';
+import {
+  formatStarCount,
+  getEffectiveTeamStarConfig,
+  getKidStarBreakdown,
+  toggleKidTeamTask,
+} from '../utils/teamStars';
 import { getStaffScheduleForDate } from '../data/staffSchedule';
 import {
   computeLivePetStats,
@@ -249,6 +256,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   const [linkedEmailForm, setLinkedEmailForm] = useState(kid.linkedEmail ?? '');
   const [emailLoginBusy, setEmailLoginBusy] = useState(false);
   const [petHeroToast, setPetHeroToast] = useState<string | null>(null);
+  const [teamLogTab, setTeamLogTab] = useState<'tasks' | 'mentor' | 'snapshots'>('tasks');
   const [pinRequestAction, setPinRequestAction] = useState<
     null | { type: 'boss_stage' | 'g2_evening_phone' | 'computer_homework' }
   >(null);
@@ -262,6 +270,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
     );
   const displayStars = isKidSignedInWithEmail ? kid.stars : 0;
   const coinsEnabled = Boolean(settings?.enableCoinsAndPiggyBank);
+  const teamStarConfig = getEffectiveTeamStarConfig(settings, now);
+  const starBreakdown = getKidStarBreakdown(kid, teamStarConfig);
 
   useEffect(() => {
     setLinkedEmailForm(kid.linkedEmail ?? '');
@@ -505,7 +515,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   const todayKey = getDateKey(now);
   const laundry = getLaundryQueueInfo(now, lang);
   const isSickToday = sickReports.some((r) => r.kidId === kid.id && r.dateKey === todayKey && !r.resolved);
-  const isAwayToday = isKidAwayOnDate(kid, todayKey);
+  const awaySummary = getKidAwaySummary(kid, todayKey, settings);
+  const isAwayToday = isKidAwayOnDate(kid, todayKey, settings);
   const stepReminder = evaluateKidStepReminders(
     kid,
     now,
@@ -2504,6 +2515,11 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                 )}
               </div>
               <div className="text-[11px] font-semibold text-[#7B695F] truncate">{groupLabel}</div>
+              <div className="text-[11px] font-bold text-[#6B4800] tabular-nums mt-0.5">
+                {lang === 'th'
+                  ? `รวม ${formatStarCount(starBreakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)} ดวง)`
+                  : `Total ${formatStarCount(starBreakdown.totalStars)} ⭐ (Tasks ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(starBreakdown.mentorBonusTotal)})`}
+              </div>
             </div>
           </div>
 
@@ -2514,7 +2530,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
               className="min-h-[36px] rounded-xl bg-[#FFF5BA] hover:bg-[#FCEB8E] border border-[#E7C958] px-3 py-1 text-xs sm:text-sm font-extrabold text-[#4A380D] tabular-nums cursor-pointer flex items-center gap-1"
             >
               <span>⭐</span>
-              <span>{kid.stars.toLocaleString()}</span>
+              <span>{formatStarCount(kid.stars)}</span>
               {!isKidSignedInWithEmail && (
                 <span className="text-[10px] font-bold text-[#8A5A00]">
                   {lang === 'th' ? '(ซิงค์อีเมล)' : '(Sync)'}
@@ -2997,6 +3013,226 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
       </div>
       </div>
 
+      {/* Team Primary Tasks (Auto-Weighted) & Mentor Bonus History Card */}
+      {starBreakdown.team && (
+        <section className="rounded-[24px] border-2 border-[#E7C958] bg-[#FFFDF4] p-4 sm:p-5 pastel-shadow space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm sm:text-base font-extrabold text-[#3D322C]">
+                  {starBreakdown.team.emoji}{' '}
+                  {lang === 'th'
+                    ? `ดาวหน้าที่หลัก (${starBreakdown.team.nameTh}) & ดาวพิเศษจากพี่เลี้ยง`
+                    : `${starBreakdown.team.nameEn} · Primary Tasks & Mentor Stars`}
+                </h3>
+                <span className="rounded-xl border border-[#8FD4C6] bg-[#E8FAF6] px-2.5 py-0.5 text-[11px] font-extrabold text-[#114A42] tabular-nums">
+                  {lang === 'th'
+                    ? `มีทั้งหมด ${starBreakdown.activeTotalTasks} ภารกิจ (เฉลี่ยข้อละ ${formatStarCount(starBreakdown.weightPerTask)} ดาว)`
+                    : `${starBreakdown.activeTotalTasks} tasks (${formatStarCount(starBreakdown.weightPerTask)} ⭐ each)`}
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-[#F2DA84] bg-[#FFF7D6] px-3 py-1.5 text-xs font-extrabold text-[#5A3B00] tabular-nums">
+                ⭐{' '}
+                {lang === 'th'
+                  ? `รวม ${formatStarCount(starBreakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)} ดวง)`
+                  : `Total ${formatStarCount(starBreakdown.totalStars)} ⭐ (Primary ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(starBreakdown.mentorBonusTotal)})`}
+                {starBreakdown.otherStarsDiff !== 0 && (
+                  <span className="ml-1.5 text-[11px] font-semibold text-[#7B695F]">
+                    {lang === 'th'
+                      ? `· อื่นๆ/แลกขนม ${starBreakdown.otherStarsDiff > 0 ? '+' : ''}${formatStarCount(starBreakdown.otherStarsDiff)}`
+                      : `· Other ${starBreakdown.otherStarsDiff > 0 ? '+' : ''}${formatStarCount(starBreakdown.otherStarsDiff)}`}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTeamLogTab('tasks')}
+                className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  teamLogTab === 'tasks'
+                    ? 'border-[#3D322C] bg-[#3D322C] text-white'
+                    : 'border-[#EBD8C3] bg-white text-[#5E4E45]'
+                }`}
+              >
+                📋 {lang === 'th' ? `ภารกิจรอบนี้ (${starBreakdown.activeCompletedCount}/${starBreakdown.activeTotalTasks})` : `Tasks (${starBreakdown.activeCompletedCount}/${starBreakdown.activeTotalTasks})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeamLogTab('mentor')}
+                className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  teamLogTab === 'mentor'
+                    ? 'border-[#8B1D36] bg-[#8B1D36] text-white'
+                    : 'border-[#F3B7C0] bg-[#FFF5F7] text-[#8B1D36]'
+                }`}
+              >
+                🌟 {lang === 'th' ? `ดาวพิเศษพี่เลี้ยง (${starBreakdown.mentorBonuses.length})` : `Mentor Bonus (${starBreakdown.mentorBonuses.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeamLogTab('snapshots')}
+                className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                  teamLogTab === 'snapshots'
+                    ? 'border-[#114A42] bg-[#114A42] text-white'
+                    : 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
+                }`}
+              >
+                🔒 {lang === 'th' ? `ยอดปิดรอบเก่า (${starBreakdown.snapshots.length})` : `Snapshots (${starBreakdown.snapshots.length})`}
+              </button>
+            </div>
+          </div>
+
+          {teamLogTab === 'tasks' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E5C52]">
+                <span>
+                  {lang === 'th'
+                    ? `${teamStarConfig.currentRoundLabel} · ทำครบ 100% รับเต็ม ${formatStarCount(starBreakdown.roundCapStars)} ดวงเท่ากันทุกทีม`
+                    : `${teamStarConfig.currentRoundLabel} · 100% = ${formatStarCount(starBreakdown.roundCapStars)} ⭐`}
+                </span>
+                <span className="font-extrabold text-[#114A42] tabular-nums">
+                  {formatStarCount(starBreakdown.activeRoundTaskStars)} / {formatStarCount(starBreakdown.roundCapStars)} ⭐
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-[#EFE6DC] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#3AA89B] transition-all"
+                  style={{
+                    width: `${
+                      starBreakdown.roundCapStars > 0
+                        ? Math.min(100, Math.round((starBreakdown.activeRoundTaskStars / starBreakdown.roundCapStars) * 100))
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+
+              {starBreakdown.team.tasks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#DFD2C3] bg-white p-4 text-center text-xs text-[#7B695F]">
+                  {lang === 'th' ? 'ทีมนี้ยังไม่ได้เพิ่มภารกิจในรอบนี้ค่ะ' : 'No team tasks configured yet.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {starBreakdown.team.tasks.map((task) => {
+                    const done = starBreakdown.completedTaskIds.includes(task.id);
+                    return (
+                      <button
+                        key={task.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateKid(
+                            kid.id,
+                            (prev) =>
+                              toggleKidTeamTask(
+                                prev,
+                                task.id,
+                                teamStarConfig,
+                                now,
+                                `น้อง${kid.nickname}`
+                              ).updatedKid,
+                            `Team Task: ${task.titleTh}`
+                          )
+                        }
+                        className={`rounded-xl border px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          done
+                            ? 'border-[#7CC6B8] bg-[#E8FAF6] text-[#114A42]'
+                            : 'border-[#EBD8C3] bg-white hover:bg-[#FFF9EB] text-[#3D322C]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-base shrink-0">{done ? '✅' : '⬜'}</span>
+                          <span className="text-xs font-bold truncate">
+                            {task.emoji} {lang === 'th' ? task.titleTh : task.titleEn || task.titleTh}
+                          </span>
+                        </div>
+                        <span className="rounded-lg bg-white/90 border border-[#E7D8BE] px-2 py-0.5 text-[11px] font-extrabold text-[#6B4800] shrink-0 tabular-nums">
+                          +{formatStarCount(starBreakdown.weightPerTask)} ⭐
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {teamLogTab === 'mentor' && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#7B2E3B]">
+                {lang === 'th'
+                  ? '🌟 ดาวพิเศษจากพี่เลี้ยง (Manual Mentor Bonus) ไม่ติดเพดาน 10 ดวง และไม่ถูกหารเฉลี่ย'
+                  : '🌟 Manual Mentor Bonus stars are uncapped and added directly to your total.'}
+              </div>
+              {starBreakdown.mentorBonuses.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#F3B7C0] bg-white p-4 text-center text-xs text-[#7B695F]">
+                  {lang === 'th' ? 'ยังไม่มีรายการดาวพิเศษจากพี่เลี้ยงค่ะ' : 'No mentor bonus entries yet.'}
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {starBreakdown.mentorBonuses.map((mb) => (
+                    <div
+                      key={mb.id}
+                      className="rounded-xl border border-[#F5D6E0] bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#3D322C]">{mb.note}</div>
+                        <div className="text-[11px] text-[#7B695F] tabular-nums">
+                          {lang === 'th' ? `โดย ${mb.mentorName}` : `By ${mb.mentorName}`} ·{' '}
+                          {new Date(mb.timestamp).toLocaleString(lang === 'th' ? 'th-TH' : 'en-US')}
+                        </div>
+                      </div>
+                      <span className="rounded-xl bg-[#FFF5BA] border border-[#E7C958] px-2.5 py-1 font-extrabold text-[#6B4800] shrink-0 tabular-nums">
+                        +{formatStarCount(mb.amount)} ⭐
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {teamLogTab === 'snapshots' && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#114A42]">
+                {lang === 'th'
+                  ? '🔒 ยอดดาวหน้าที่หลักจากรอบที่ผ่านมาจะถูกล็อกเป็น Snapshot ถาวร (ไม่หายแม้แอดมินปรับเพิ่ม/ลดภารกิจภายหลัง)'
+                  : '🔒 Past round primary task stars are permanently locked as snapshots.'}
+              </div>
+              {starBreakdown.snapshots.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#8FD4C6] bg-white p-4 text-center text-xs text-[#7B695F]">
+                  {lang === 'th' ? 'ยังไม่มีรอบเก่าที่ปิดยอด Snapshot ค่ะ' : 'No closed round snapshots yet.'}
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {starBreakdown.snapshots.map((snap) => (
+                    <div
+                      key={snap.id}
+                      className="rounded-xl border border-[#BCE5DC] bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#3D322C]">
+                          🔒 {snap.labelTh} · {snap.teamNameTh}
+                        </div>
+                        <div className="text-[11px] text-[#6E5C52] tabular-nums">
+                          {lang === 'th'
+                            ? `ทำ ${snap.completedTasks}/${snap.totalTasks} ภารกิจ (ข้อละ ${formatStarCount(snap.weightPerTask)} ดวง)`
+                            : `${snap.completedTasks}/${snap.totalTasks} tasks (${formatStarCount(snap.weightPerTask)} ⭐ each)`}
+                        </div>
+                      </div>
+                      <span className="rounded-xl bg-[#E8FAF6] border border-[#8FD4C6] px-2.5 py-1 font-extrabold text-[#114A42] shrink-0 tabular-nums">
+                        +{formatStarCount(snap.earnedStars)} ⭐
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Holiday Penalty Voting & New Self-Tap Morning Check-In Info for Kids */}
       <HolidayCheckInNoticeCard lang={lang} variant="kid_home" defaultExpanded />
 
@@ -3165,7 +3401,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     {isSickToday && <span className="text-[#2F685E]">· 🤒 {lang === 'th' ? 'แจ้งป่วยวันนี้' : 'Sick Today'}</span>}
                     {isAwayToday && (
                       <span className="text-[#7C5214]">
-                        · 🏡 {lang === 'th' ? `ลาพักถึง ${kid.allowance?.awayUntilDateKey ?? ''}` : 'Away'}
+                        · {lang === 'th' ? awaySummary.badgeTh : awaySummary.badgeEn}
                       </span>
                     )}
                     {hasKitchenDuty && <span className="text-[#2F685E]">· 🍳 {lang === 'th' ? 'มีเวรครัว' : 'Kitchen Duty'}</span>}
@@ -4899,16 +5135,46 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
             {/* 5. STAR HISTORY & BILLS */}
             {subModal === 'star_history' && (
               <div className="space-y-4">
-                <div className="rounded-2xl bg-[#FFF5BA] p-4 flex items-center justify-between">
-                  <span className="font-bold text-[#3D322C]">
+                <div className="rounded-2xl bg-[#FFF5BA] p-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#3D322C]">
+                      {lang === 'th'
+                        ? isKidSignedInWithEmail
+                          ? 'ยอดดาวคงเหลือ'
+                          : 'ยอดดาวคงเหลือ (ยังไม่ล็อกอินอีเมล)'
+                        : 'Current Balance'}
+                    </span>
+                    <span className="text-2xl font-bold tabular-nums">⭐ {formatStarCount(displayStars)}</span>
+                  </div>
+                  <div className="text-xs font-extrabold text-[#5A3B00] tabular-nums">
                     {lang === 'th'
-                      ? isKidSignedInWithEmail
-                        ? 'ยอดดาวคงเหลือ'
-                        : 'ยอดดาวคงเหลือ (ยังไม่ล็อกอินอีเมล)'
-                      : 'Current Balance'}
-                  </span>
-                  <span className="text-2xl font-bold tabular-nums">⭐ {displayStars.toLocaleString()}</span>
+                      ? `รวม ${formatStarCount(starBreakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)} ดวง)`
+                      : `Total ${formatStarCount(starBreakdown.totalStars)} ⭐ (Primary ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(starBreakdown.mentorBonusTotal)})`}
+                  </div>
                 </div>
+
+                {starBreakdown.mentorBonuses.length > 0 && (
+                  <div className="rounded-2xl border border-[#F3B7C0] bg-[#FFF8FB] p-3.5 space-y-2">
+                    <h4 className="font-extrabold text-sm text-[#7B2E3B]">
+                      🌟 {lang === 'th' ? 'ประวัติดาวพิเศษจากพี่เลี้ยง (Mentor Bonus Log)' : 'Mentor Bonus History Log'}
+                    </h4>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {starBreakdown.mentorBonuses.slice(0, 15).map((mb) => (
+                        <div key={mb.id} className="flex justify-between items-center rounded-xl bg-white border border-[#F5D6E0] px-3 py-1.5 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#3D322C]">{mb.note}</div>
+                            <div className="text-[11px] text-[#7B695F] tabular-nums">
+                              {mb.mentorName} · {new Date(mb.timestamp).toLocaleString(lang === 'th' ? 'th-TH' : 'en-US')}
+                            </div>
+                          </div>
+                          <span className="font-extrabold text-[#2F685E] tabular-nums shrink-0">
+                            +{formatStarCount(mb.amount)} ⭐
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <h4 className="font-bold text-sm text-[#3D322C] mb-2">
@@ -4927,7 +5193,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                             </div>
                           </div>
                           <span className={`font-bold tabular-nums ${tx.amount >= 0 ? 'text-[#2F685E]' : 'text-[#B84A39]'}`}>
-                            {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} ⭐
+                            {tx.amount >= 0 ? `+${formatStarCount(tx.amount)}` : formatStarCount(tx.amount)} ⭐
                           </span>
                         </div>
                       ))}
@@ -5560,21 +5826,28 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     ))}
                   </div>
                   <div className="text-sm font-bold text-[#3D322C] tabular-nums">
-                    ⭐ {displayStars.toLocaleString()}
+                    ⭐ {formatStarCount(displayStars)}
                   </div>
                 </div>
 
                 {shopFilter === 'history' ? (
                   <div className="space-y-4">
-                    <div className="rounded-2xl bg-[#FFF5BA] p-4 flex items-center justify-between">
-                      <span className="font-bold text-[#3D322C]">
+                    <div className="rounded-2xl bg-[#FFF5BA] p-4 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#3D322C]">
+                          {lang === 'th'
+                            ? isKidSignedInWithEmail
+                              ? 'ยอดดาวคงเหลือของฉัน'
+                              : 'ยอดดาวคงเหลือ (ล็อกอินเพื่อปลดล็อก)'
+                            : 'My Current Star Balance'}
+                        </span>
+                        <span className="text-2xl font-bold tabular-nums">⭐ {formatStarCount(displayStars)}</span>
+                      </div>
+                      <div className="text-xs font-extrabold text-[#5A3B00] tabular-nums">
                         {lang === 'th'
-                          ? isKidSignedInWithEmail
-                            ? 'ยอดดาวคงเหลือของฉัน'
-                            : 'ยอดดาวคงเหลือ (ล็อกอินเพื่อปลดล็อก)'
-                          : 'My Current Star Balance'}
-                      </span>
-                      <span className="text-2xl font-bold tabular-nums">⭐ {displayStars.toLocaleString()}</span>
+                          ? `รวม ${formatStarCount(starBreakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)} ดวง)`
+                          : `Total ${formatStarCount(starBreakdown.totalStars)} ⭐ (Primary ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(starBreakdown.mentorBonusTotal)})`}
+                      </div>
                     </div>
 
                     <div>

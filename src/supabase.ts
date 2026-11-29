@@ -3,6 +3,7 @@ import { Language } from './types/barnhem';
 
 declare const __SUPABASE_URL__: string;
 declare const __SUPABASE_ANON_KEY__: string;
+declare const __SUPABASE_STORAGE_BUCKET__: string;
 
 export const SUPABASE_URL: string =
   (typeof __SUPABASE_URL__ === 'string' && __SUPABASE_URL__.trim()) ||
@@ -10,6 +11,14 @@ export const SUPABASE_URL: string =
 
 export const EXTERNAL_SUPABASE_ANON_KEY: string =
   (typeof __SUPABASE_ANON_KEY__ === 'string' && __SUPABASE_ANON_KEY__.trim()) || '';
+
+export const SUPABASE_STORAGE_BUCKET: string =
+  (typeof __SUPABASE_STORAGE_BUCKET__ === 'string' &&
+    __SUPABASE_STORAGE_BUCKET__.trim() &&
+    __SUPABASE_STORAGE_BUCKET__.trim() !== 'MY_BARNHEM_STORAGE_BUCKET' &&
+    !__SUPABASE_STORAGE_BUCKET__.trim().startsWith('MISSING_SECRET') &&
+    __SUPABASE_STORAGE_BUCKET__.trim()) ||
+  'project_new_media';
 
 export interface CloudUser {
   id: string;
@@ -44,6 +53,35 @@ export function getSupabaseConfigError(lang: Language = 'th'): string | null {
   return lang === 'th'
     ? 'ยังไม่ได้ตั้งค่าคีย์เชื่อมต่อ Supabase (EXTERNAL_SUPABASE_ANON_KEY) กรุณาเพิ่มค่า Anon Key ในการตั้งค่า Secrets ของระบบก่อนเชื่อมต่อฐานข้อมูลค่ะ'
     : 'Supabase Anon Key (EXTERNAL_SUPABASE_ANON_KEY) is not configured in Secrets yet.';
+}
+
+export function getSupabaseConfigErrorMessage(lang: Language = 'th'): string {
+  return (
+    getSupabaseConfigError(lang) ??
+    (lang === 'th'
+      ? 'ยังไม่ได้เชื่อมต่อฐานข้อมูล Supabase ค่ะ'
+      : 'Supabase is not configured.')
+  );
+}
+
+export function formatSupabaseError(err: unknown): string {
+  if (!err) return 'Unknown error';
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object') {
+    const e = err as {
+      message?: unknown;
+      code?: unknown;
+      details?: unknown;
+      hint?: unknown;
+    };
+    const parts: string[] = [];
+    if (typeof e.code === 'string' && e.code) parts.push(`[${e.code}]`);
+    if (typeof e.message === 'string' && e.message) parts.push(e.message);
+    if (typeof e.details === 'string' && e.details) parts.push(`(${e.details})`);
+    if (typeof e.hint === 'string' && e.hint) parts.push(`Hint: ${e.hint}`);
+    if (parts.length > 0) return parts.join(' ');
+  }
+  return String(err);
 }
 
 export const supabase: SupabaseClient | null = isSupabaseConfigured()

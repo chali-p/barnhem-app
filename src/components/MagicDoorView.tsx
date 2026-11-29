@@ -95,6 +95,7 @@ import { CloudSyncBanner } from './CloudSyncBanner';
 import {
   FestivalHomeBanner,
   FestivalSwitcherModal,
+  PinkChristmasSnowfall,
   TeddyFestivalAccessory,
 } from './FestivalHomeDecor';
 import { FridayBalloonBanner } from './FridayBalloonBanner';
@@ -142,6 +143,7 @@ interface MagicDoorViewProps {
       | 'house_rules_guide'
       | 'staff_system_guide'
       | 'shortcut_manual'
+      | 'mystery_board'
   ) => void;
   onExpressKioskScan: (code: string) => KioskResult | null;
   onQuickGoToSchool: (kidId: string) => KioskResult | null;
@@ -236,6 +238,26 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
 }) => {
   const [quickInput, setQuickInput] = useState('');
   const [showPinText, setShowPinText] = useState(false);
+  const [pinkSnowEnabled, setPinkSnowEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('barnhem_pink_snow_enabled_v1');
+      if (saved === '0') return false;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+  const togglePinkSnow = () => {
+    setPinkSnowEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('barnhem_pink_snow_enabled_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   const [qrOpen, setQrOpen] = useState(false);
   const [activeBoardAction, setActiveBoardAction] = useState<HomeQuickActionId>('morning_school');
   const [activeCustomCmdId, setActiveCustomCmdId] = useState<string | null>(null);
@@ -792,6 +814,9 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 pt-2 sm:pt-6">
+      {pinkSnowEnabled && (
+        <PinkChristmasSnowfall intensified={activeFestival?.id === 'christmas'} />
+      )}
       {now.getDay() === 6 && <FridayBalloonBanner lang={lang} variant="home" />}
 
       {/* Main Hero Frame Card with Right Theme Swatch Strip */}
@@ -810,6 +835,8 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
           currentChoice={festivalSwitcherChoice ?? 'auto'}
           lang={lang}
           isPreviewOnly={Boolean(isFestivalPreview)}
+          pinkSnowEnabled={pinkSnowEnabled}
+          onTogglePinkSnow={togglePinkSnow}
           onQuickSelectFestival={onChangeFestivalPreview}
           onOpenSwitcher={() => setFestivalSwitcherOpen(true)}
         />
@@ -973,6 +1000,25 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                     : 'View / +Add ▾'}
                 </span>
               </button>
+
+              {/* Multi-Mode Mystery Board Launcher Button (Visible only when Creator enables showMysteryBoard) */}
+              {Boolean(appState.settings.showMysteryBoard) && (
+                <button
+                  type="button"
+                  onClick={() => onAutoLoginRole('mystery_board')}
+                  className="min-h-[54px] w-full rounded-2xl border-2 border-[#E6C7F2] bg-gradient-to-r from-[#FFF0F6] via-[#FAF0FF] to-[#FFF9E6] hover:brightness-[0.98] px-5 py-2.5 text-sm sm:text-base font-extrabold text-[#532B66] flex items-center justify-between gap-2.5 transition-all cursor-pointer shadow-sm"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-xl shrink-0">🎁</span>
+                    <span className="truncate">
+                      {lang === 'th' ? 'เกมเปิดแผ่นป้าย (Mystery Board)' : 'Multi-Mode Mystery Board'}
+                    </span>
+                  </span>
+                  <span className="rounded-xl bg-[#733D8B] text-white px-3 py-1 text-xs font-extrabold shrink-0">
+                    {lang === 'th' ? 'เข้าเล่นเกม →' : 'Play →'}
+                  </span>
+                </button>
+              )}
 
               {linkedKidSession && linkedKidMember ? (
                 <div className="rounded-2xl border-2 border-[#8FD4C6] bg-[#E8FAF6] p-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -2653,7 +2699,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                   const done = activeCustomCmd
                     ? isCustomCommandDoneForKid(activeCustomCmd, kid, now)
                     : isHomeActionDoneForKid(modalActionConfig!.id, kid);
-                  const isAway = isKidAwayOnDate(kid, todayKey);
+                  const isAway = isKidAwayOnDate(kid, todayKey, appState.settings);
                   const canTap = isEligible && !done && isModalActionOpen;
                   const returnEval =
                     isReturnPhoneBoard && isEligible && !done

@@ -31,6 +31,10 @@ export function resetAllMembersStarsToZero(
       ...m,
       stars: 0,
       starHistory: isCarrier ? [markerTx] : [],
+      teamStarLedger: {
+        snapshots: [],
+        mentorBonuses: [],
+      },
     };
   });
 }

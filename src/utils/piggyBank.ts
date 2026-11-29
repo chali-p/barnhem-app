@@ -6,10 +6,119 @@ import {
 } from '../types/barnhem';
 import { getDateKey, isPublicHoliday } from './timeRules';
 
-export function isKidAwayOnDate(member: Member, dateKey: string): boolean {
+function getIsoWeekdayFromDateKey(dateKey: string): number | null {
+  const parts = dateKey.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  if (Number.isNaN(dt.getTime())) return null;
+  const d = dt.getDay();
+  return d === 0 ? 7 : d;
+}
+
+export function isKidAwayOnDate(
+  member: Member,
+  dateKey: string,
+  settings?: Partial<AppSettings>
+): boolean {
   const until = member.allowance?.awayUntilDateKey;
-  if (!until || typeof until !== 'string') return false;
-  return dateKey <= until;
+  if (until && typeof until === 'string' && dateKey <= until) {
+    return true;
+  }
+  const rule = settings?.kidAwaySchedules?.[member.id];
+  if (!rule) return false;
+  if (rule.untilDateKey && typeof rule.untilDateKey === 'string' && dateKey <= rule.untilDateKey) {
+    return true;
+  }
+  if (Array.isArray(rule.weekdays) && rule.weekdays.length > 0) {
+    const isoDay = getIsoWeekdayFromDateKey(dateKey);
+    if (isoDay !== null && rule.weekdays.includes(isoDay)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface KidAwaySummary {
+  isAway: boolean;
+  recurringWeekdays: number[];
+  untilDateKey: string | null;
+  reasonTh: string;
+  reasonEn: string;
+  badgeTh: string;
+  badgeEn: string;
+}
+
+export function formatAwayWeekdaysTh(weekdays: number[]): string {
+  const sorted = [...new Set(weekdays)].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b);
+  return sorted.map((d) => WEEKDAY_NAMES_TH[d] ?? '').filter(Boolean).join(', ');
+}
+
+export function formatAwayWeekdaysEn(weekdays: number[]): string {
+  const sorted = [...new Set(weekdays)].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b);
+  return sorted.map((d) => WEEKDAY_NAMES_EN[d] ?? '').filter(Boolean).join(', ');
+}
+
+export function getKidAwaySummary(
+  member: Member,
+  dateKey: string,
+  settings?: Partial<AppSettings>
+): KidAwaySummary {
+  const rule = settings?.kidAwaySchedules?.[member.id];
+  const recurringWeekdays = Array.isArray(rule?.weekdays)
+    ? [...new Set(rule.weekdays)].filter((d) => d >= 1 && d <= 7).sort((a, b) => a - b)
+    : [];
+  const memberUntil =
+    member.allowance?.awayUntilDateKey && dateKey <= member.allowance.awayUntilDateKey
+      ? member.allowance.awayUntilDateKey
+      : null;
+  const ruleUntil =
+    rule?.untilDateKey && dateKey <= rule.untilDateKey ? rule.untilDateKey : null;
+  const untilDateKey = memberUntil ?? ruleUntil;
+  const isoDay = getIsoWeekdayFromDateKey(dateKey);
+  const matchesRecurringToday = isoDay !== null && recurringWeekdays.includes(isoDay);
+  const isAway = Boolean(untilDateKey || matchesRecurringToday);
+
+  const customReason = (rule?.reason ?? '').trim() || (member.allowance?.awayReason ?? '').trim();
+  const weekdayLabelTh = formatAwayWeekdaysTh(recurringWeekdays);
+  const weekdayLabelEn = formatAwayWeekdaysEn(recurringWeekdays);
+
+  let reasonTh = '';
+  let reasonEn = '';
+  let badgeTh = '';
+  let badgeEn = '';
+
+  if (isAway) {
+    if (matchesRecurringToday && isoDay !== null) {
+      const todayDayTh = WEEKDAY_NAMES_TH[isoDay] ?? '';
+      const todayDayEn = WEEKDAY_NAMES_EN[isoDay] ?? '';
+      reasonTh = customReason || `ไม่อยู่มูลนิธิทุกวัน${todayDayTh}`;
+      reasonEn = customReason || `Away every ${todayDayEn}`;
+      badgeTh = customReason
+        ? `🏡 ${customReason}`
+        : `🏡 ไม่อยู่ทุกวัน${todayDayTh}`;
+      badgeEn = customReason ? `🏡 ${customReason}` : `🏡 Away (${todayDayEn})`;
+    } else if (untilDateKey) {
+      reasonTh = customReason || `ลาพักถึง ${untilDateKey}`;
+      reasonEn = customReason || `On leave until ${untilDateKey}`;
+      badgeTh = `🏡 ลาพักถึง ${untilDateKey}`;
+      badgeEn = `🏡 Away until ${untilDateKey}`;
+    }
+  } else if (recurringWeekdays.length > 0) {
+    reasonTh = customReason || `ไม่อยู่ทุกวัน${weekdayLabelTh}`;
+    reasonEn = customReason || `Away every ${weekdayLabelEn}`;
+    badgeTh = `ไม่อยู่ทุกวัน${weekdayLabelTh}`;
+    badgeEn = `Away ${weekdayLabelEn}`;
+  }
+
+  return {
+    isAway,
+    recurringWeekdays,
+    untilDateKey,
+    reasonTh,
+    reasonEn,
+    badgeTh,
+    badgeEn,
+  };
 }
 
 export interface EconomyConfig {
@@ -211,7 +320,7 @@ export function applyDailySchoolDeduction(
     !forceNextWeekday &&
     (isPublicHoliday(now, Boolean(settings?.isPublicHolidayToday)) ||
       skipBecauseSick ||
-      isKidAwayOnDate(member, todayKey))
+      isKidAwayOnDate(member, todayKey, settings))
   ) {
     return { allowance, deducted: false, weekdayNum: null, amount: 0 };
   }

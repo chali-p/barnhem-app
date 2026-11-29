@@ -3,6 +3,7 @@ import { CloudUser } from '../supabase';
 import { createEmptyDaily, DEFAULT_SYNC_URL } from '../data/initialData';
 import {
   Announcement,
+  AppSettings,
   AppState,
   DeedRedemption,
   Gender,
@@ -41,6 +42,7 @@ import {
   createInitialAllowanceState,
   ensureCurrentWeekAllowance,
   getEconomyConfig,
+  getKidAwaySummary,
   getKidEconomyConfig,
   isKidAwayOnDate,
 } from '../utils/piggyBank';
@@ -51,14 +53,17 @@ import {
   usePinGuard,
 } from '../utils/pinGuard';
 import { getDateKey } from '../utils/timeRules';
+import { formatStarCount, grantManualMentorBonusToKid } from '../utils/teamStars';
 import { CareCommunityPanel } from './CareCommunityPanel';
 import { PinPadModal, QrScannerModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { GoldenPiggySvg, PinkPiggySvg } from './PiggyBankSvg';
+import { KidAwayScheduleManager } from './KidAwayScheduleManager';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
 import { StaffLeavePanel } from './StaffLeavePanel';
 import { StaffRosterPanel } from './StaffRosterPanel';
+import { TeamStarsManagerPanel } from './TeamStarsManagerPanel';
 import { TimestampCameraModal } from './TimestampCameraModal';
 import { WeeklyActivityLogPanel } from './WeeklyActivityLogPanel';
 
@@ -129,6 +134,14 @@ interface StaffViewProps {
   onClearWeeklyActivityLogs?: () => void;
   onSaveReturnHomePhoto?: (photo: ReturnHomePhoto) => void;
   onDeleteReturnHomePhoto?: (photoId: string) => void;
+  onApplyTeamStarsState?: (
+    updater: (prevSettings: AppSettings, prevMembers: Member[]) => {
+      settings: AppSettings;
+      members: Member[];
+    },
+    eventLabel: string
+  ) => void;
+  onOpenMysteryBoard?: () => void;
 }
 
 export const StaffView: React.FC<StaffViewProps> = ({
@@ -193,6 +206,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
   onClearWeeklyActivityLogs,
   onSaveReturnHomePhoto,
   onDeleteReturnHomePhoto,
+  onApplyTeamStarsState,
+  onOpenMysteryBoard,
 }) => {
   const [pinInput, setPinInput] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -567,6 +582,15 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 👑 {lang === 'th' ? 'สลับไปโหมดผู้สร้างสูงสุด' : 'Switch to Creator Mode'}
               </button>
             )}
+          {onOpenMysteryBoard && Boolean(state.settings.showMysteryBoard) && (
+            <button
+              type="button"
+              onClick={onOpenMysteryBoard}
+              className="min-h-[42px] rounded-2xl border border-[#DFC7F2] bg-[#F7EFFF] hover:bg-[#EDE0FC] px-3.5 py-2 text-xs sm:text-sm font-extrabold text-[#552C6D] cursor-pointer"
+            >
+              🎁 {lang === 'th' ? 'เกมเปิดแผ่นป้าย' : 'Mystery Board'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onLogoutStaff}
@@ -666,6 +690,21 @@ export const StaffView: React.FC<StaffViewProps> = ({
               loggedInStaff.id === 'staff_kik' ||
               state.settings.creatorPins.includes(loggedInStaff.pin)
             }
+          />
+        </div>
+      )}
+
+      {/* Auto-Weighted Team Stars & Manual Mentor Bonus System */}
+      {onApplyTeamStarsState && (
+        <div id="staff-team-stars">
+          <TeamStarsManagerPanel
+            members={state.members}
+            settings={state.settings}
+            now={now}
+            lang={lang}
+            actorName={`พี่เลี้ยง (${loggedInStaff.nickname})`}
+            onApplyTeamStarsState={onApplyTeamStarsState}
+            onShowAlert={onShowAlert}
           />
         </div>
       )}
@@ -819,7 +858,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
           {filteredQuickKids.map((kid) => {
             const isSelected = selectedQuickKid?.id === kid.id;
-            const isAway = isKidAwayOnDate(kid, todayKey);
+            const awaySummary = getKidAwaySummary(kid, todayKey, state.settings);
+            const isAway = isKidAwayOnDate(kid, todayKey, state.settings);
             const doneCount = [
               kid.daily.breakfastChecked,
               kid.daily.vanOrMorningChecked,
@@ -850,7 +890,11 @@ export const StaffView: React.FC<StaffViewProps> = ({
                     {kid.emoji} {kid.nickname}
                   </div>
                   <div className="text-[11px] text-[#7B695F] truncate">
-                    {isAway ? `🏡 ลาพักถึง ${kid.allowance?.awayUntilDateKey}` : `${kid.id} · กลุ่ม ${kid.group}`}
+                    {isAway
+                      ? lang === 'th'
+                        ? awaySummary.badgeTh
+                        : awaySummary.badgeEn
+                      : `${kid.id} · กลุ่ม ${kid.group}`}
                   </div>
                 </div>
                 <span
@@ -1058,7 +1102,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
 
             {/* Leave / Away Status Toggle (Skip 70 THB school deduction & overdue step popups) */}
             {(() => {
-              const isAwayNow = isKidAwayOnDate(selectedQuickKid, todayKey);
+              const awaySummaryNow = getKidAwaySummary(selectedQuickKid, todayKey, state.settings);
+              const isAwayNow = isKidAwayOnDate(selectedQuickKid, todayKey, state.settings);
               const setAwayDays = (days: number, reason: string) => {
                 const untilDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + Math.max(0, days - 1));
                 const untilKey = getDateKey(untilDate);
@@ -1109,8 +1154,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
                     🏡{' '}
                     {isAwayNow
                       ? lang === 'th'
-                        ? `กำลังลาพัก (${selectedQuickKid.allowance?.awayReason || 'ไม่อยู่บ้าน'}) ถึง ${selectedQuickKid.allowance?.awayUntilDateKey} · งดหัก ${selectedKidEco.dailyAllowanceThb} ฿ & งดเตือนสาย`
-                        : `On leave (${selectedQuickKid.allowance?.awayReason || 'Away'}) until ${selectedQuickKid.allowance?.awayUntilDateKey}`
+                        ? `ไม่อยู่มูลนิธิ (${awaySummaryNow.reasonTh || 'ไม่อยู่บ้าน'}) · งดหัก ${selectedKidEco.dailyAllowanceThb} ฿ & งดเตือนสาย`
+                        : `Away (${awaySummaryNow.reasonEn || 'Away'})`
                       : lang === 'th'
                       ? `สถานะลาพัก / กลับบ้าน / ไปค่าย (งดหัก ${selectedKidEco.dailyAllowanceThb} ฿/วัน & งดเตือนสาย):`
                       : `Away / Camp Leave (Skip ${selectedKidEco.dailyAllowanceThb} THB deduction & alerts):`}
@@ -1274,27 +1319,22 @@ export const StaffView: React.FC<StaffViewProps> = ({
               );
               const nextMonPreview = Math.max(0, selectedKidEco.weeklyBaseThb - kidAllowance.weeklyPenaltyThb);
               const grantHelperStars = (amt: number, customReason?: string) => {
-                const cleanAmt = Math.max(1, Math.round(amt));
+                const cleanAmt = Math.max(0.5, amt);
                 const note = (customReason ?? helperStarReason).trim() || 'ช่วยงานบ้านพิเศษ';
                 onUpdateKid(
                   selectedQuickKid.id,
-                  (prev) => ({
-                    ...prev,
-                    stars: prev.stars + cleanAmt,
-                    starHistory: [
-                      {
-                        id: `tx_help_${Date.now()}`,
-                        timestamp: now.toISOString(),
-                        reason: `🌟 พี่เลี้ยง (${loggedInStaff.nickname}) ให้ดาวพิเศษ: ${note} (+${cleanAmt} ⭐)`,
-                        amount: cleanAmt,
-                      },
-                      ...prev.starHistory,
-                    ].slice(0, 60),
-                  }),
-                  `Staff Helper Stars +${cleanAmt}`
+                  (prev) =>
+                    grantManualMentorBonusToKid(
+                      prev,
+                      cleanAmt,
+                      note,
+                      `พี่เลี้ยง (${loggedInStaff.nickname})`,
+                      now
+                    ),
+                  `Mentor Bonus +${formatStarCount(cleanAmt)}`
                 );
                 setQuickCheckFeedback(
-                  `🌟 ให้ดาวพิเศษ +${cleanAmt} ⭐ น้อง${selectedQuickKid.nickname} (${note}) เรียบร้อย!`
+                  `🌟 ให้ดาวพิเศษ +${formatStarCount(cleanAmt)} ⭐ น้อง${selectedQuickKid.nickname} (${note}) เรียบร้อย!`
                 );
               };
 
@@ -1539,6 +1579,18 @@ export const StaffView: React.FC<StaffViewProps> = ({
         )}
       </section>
 
+      {/* Recurring Weekly / Date Kids Away Schedule Manager */}
+      {onUpdateSettings && (
+        <KidAwayScheduleManager
+          kids={kids}
+          settings={state.settings}
+          now={now}
+          lang={lang}
+          onUpdateSettings={onUpdateSettings}
+          onShowAlert={onShowAlert}
+        />
+      )}
+
       {/* Daily Sick Kids Alert Table */}
       <section className="rounded-[28px] border-2 border-[#F3C5AE] bg-[#FFFDF9] p-5 pastel-shadow">
         <h3 className="text-lg font-bold text-[#3D322C] mb-3">
@@ -1698,7 +1750,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
                       </div>
                     </td>
                     <td className="py-3 px-2 text-right font-bold tabular-nums text-[#3D322C]">
-                      ⭐ {kid.stars.toLocaleString()}
+                      ⭐ {formatStarCount(kid.stars)}
                     </td>
                     <td className="py-3 px-2 text-right font-bold tabular-nums text-[#B84A39]">
                       {kid.penalty.lateFineThb}
@@ -1786,19 +1838,14 @@ export const StaffView: React.FC<StaffViewProps> = ({
                         onClick={() => {
                           onUpdateKid(
                             kid.id,
-                            (prev) => ({
-                              ...prev,
-                              stars: prev.stars + 10,
-                              starHistory: [
-                                {
-                                  id: `tx_${Date.now()}`,
-                                  timestamp: now.toISOString(),
-                                  reason: `พี่เลี้ยง (${loggedInStaff.nickname}) เพิ่มดาวด่วน +10 ⭐`,
-                                  amount: 10,
-                                },
-                                ...prev.starHistory,
-                              ],
-                            }),
+                            (prev) =>
+                              grantManualMentorBonusToKid(
+                                prev,
+                                10,
+                                'เพิ่มดาวด่วนจากพี่เลี้ยง',
+                                `พี่เลี้ยง (${loggedInStaff.nickname})`,
+                                now
+                              ),
                             'Staff Quick +10 Stars'
                           );
                           onShowAlert({

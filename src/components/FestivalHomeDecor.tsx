@@ -3,6 +3,146 @@ import { FestivalId, Language } from '../types/barnhem';
 import { ActiveFestivalInfo, FESTIVAL_CATALOG } from '../utils/festivalAndEvents';
 import { FestivalHomeTheme } from '../utils/festivalThemes';
 
+interface SnowFlakeSpec {
+  leftPct: number;
+  sizePx: number;
+  durationSec: number;
+  delaySec: number;
+  swayPx: number;
+  rotDeg: number;
+  opacity: number;
+  color: string;
+  variant: 0 | 1 | 2;
+}
+
+const PINK_SNOWFLAKES: SnowFlakeSpec[] = [
+  { leftPct: 4, sizePx: 18, durationSec: 11.5, delaySec: -2.1, swayPx: 26, rotDeg: 220, opacity: 0.78, color: '#F472B6', variant: 0 },
+  { leftPct: 9, sizePx: 13, durationSec: 14.2, delaySec: -9.4, swayPx: -18, rotDeg: -190, opacity: 0.62, color: '#FBCFE8', variant: 1 },
+  { leftPct: 14, sizePx: 22, durationSec: 10.8, delaySec: -5.2, swayPx: 30, rotDeg: 260, opacity: 0.72, color: '#F9A8D4', variant: 2 },
+  { leftPct: 19, sizePx: 15, durationSec: 13.0, delaySec: -11.3, swayPx: -24, rotDeg: -240, opacity: 0.68, color: '#FDA4AF', variant: 0 },
+  { leftPct: 24, sizePx: 20, durationSec: 9.8, delaySec: -3.7, swayPx: 22, rotDeg: 190, opacity: 0.8, color: '#FB7185', variant: 1 },
+  { leftPct: 29, sizePx: 14, durationSec: 15.1, delaySec: -7.6, swayPx: -28, rotDeg: -210, opacity: 0.58, color: '#F9A8D4', variant: 2 },
+  { leftPct: 34, sizePx: 23, durationSec: 12.2, delaySec: -1.4, swayPx: 25, rotDeg: 240, opacity: 0.7, color: '#F472B6', variant: 0 },
+  { leftPct: 39, sizePx: 12, durationSec: 13.8, delaySec: -8.9, swayPx: -16, rotDeg: -170, opacity: 0.64, color: '#FBCFE8', variant: 1 },
+  { leftPct: 45, sizePx: 19, durationSec: 10.4, delaySec: -6.1, swayPx: 28, rotDeg: 200, opacity: 0.76, color: '#FDA4AF', variant: 2 },
+  { leftPct: 51, sizePx: 15, durationSec: 14.6, delaySec: -12.2, swayPx: -22, rotDeg: -230, opacity: 0.65, color: '#F9A8D4', variant: 0 },
+  { leftPct: 56, sizePx: 21, durationSec: 11.1, delaySec: -4.3, swayPx: 20, rotDeg: 250, opacity: 0.74, color: '#F472B6', variant: 1 },
+  { leftPct: 62, sizePx: 13, durationSec: 13.4, delaySec: -10.5, swayPx: -26, rotDeg: -180, opacity: 0.6, color: '#FB7185', variant: 2 },
+  { leftPct: 67, sizePx: 24, durationSec: 12.6, delaySec: -2.8, swayPx: 32, rotDeg: 210, opacity: 0.72, color: '#F9A8D4', variant: 0 },
+  { leftPct: 72, sizePx: 14, durationSec: 14.9, delaySec: -7.1, swayPx: -20, rotDeg: -220, opacity: 0.66, color: '#FBCFE8', variant: 1 },
+  { leftPct: 77, sizePx: 19, durationSec: 10.2, delaySec: -5.9, swayPx: 24, rotDeg: 240, opacity: 0.8, color: '#FDA4AF', variant: 2 },
+  { leftPct: 82, sizePx: 16, durationSec: 12.9, delaySec: -9.8, swayPx: -25, rotDeg: -200, opacity: 0.7, color: '#F472B6', variant: 0 },
+  { leftPct: 88, sizePx: 21, durationSec: 11.3, delaySec: -3.1, swayPx: 18, rotDeg: 225, opacity: 0.75, color: '#F9A8D4', variant: 1 },
+  { leftPct: 93, sizePx: 13, durationSec: 13.7, delaySec: -8.2, swayPx: -22, rotDeg: -195, opacity: 0.64, color: '#FB7185', variant: 2 },
+  { leftPct: 16, sizePx: 16, durationSec: 15.8, delaySec: -14.1, swayPx: 19, rotDeg: 185, opacity: 0.56, color: '#F9A8D4', variant: 1 },
+  { leftPct: 48, sizePx: 17, durationSec: 15.4, delaySec: -13.3, swayPx: -21, rotDeg: -215, opacity: 0.6, color: '#F472B6', variant: 2 },
+  { leftPct: 74, sizePx: 17, durationSec: 14.3, delaySec: -0.9, swayPx: 23, rotDeg: 230, opacity: 0.68, color: '#FBCFE8', variant: 0 },
+  { leftPct: 96, sizePx: 15, durationSec: 11.9, delaySec: -6.7, swayPx: -18, rotDeg: -205, opacity: 0.72, color: '#FDA4AF', variant: 1 },
+];
+
+const PinkCrystalFlakeSvg: React.FC<{ color: string; variant: 0 | 1 | 2; sizePx: number }> = ({
+  color,
+  variant,
+  sizePx,
+}) => {
+  if (variant === 1) {
+    return (
+      <svg width={sizePx} height={sizePx} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 2V22M3.34 7L20.66 17M20.66 7L3.34 17"
+          stroke={color}
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        <circle cx="12" cy="12" r="2.6" fill="#FFFDF9" stroke={color} strokeWidth="1.4" />
+        <circle cx="12" cy="4" r="1.2" fill={color} />
+        <circle cx="12" cy="20" r="1.2" fill={color} />
+        <circle cx="5.2" cy="8" r="1.2" fill={color} />
+        <circle cx="18.8" cy="16" r="1.2" fill={color} />
+        <circle cx="18.8" cy="8" r="1.2" fill={color} />
+        <circle cx="5.2" cy="16" r="1.2" fill={color} />
+      </svg>
+    );
+  }
+  if (variant === 2) {
+    return (
+      <svg width={sizePx} height={sizePx} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path
+          d="M12 1.8L14.2 8.2L20.8 7L16.5 12L20.8 17L14.2 15.8L12 22.2L9.8 15.8L3.2 17L7.5 12L3.2 7L9.8 8.2L12 1.8Z"
+          fill={color}
+          fillOpacity="0.48"
+          stroke={color}
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+        />
+        <circle cx="12" cy="12" r="2.1" fill="#FFFDF9" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={sizePx} height={sizePx} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12 2V22M3.34 7L20.66 17M20.66 7L3.34 17"
+        stroke={color}
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+      <path
+        d="M9.6 4.6L12 6.8L14.4 4.6M9.6 19.4L12 17.2L14.4 19.4M4.8 10.1L7.8 9.6L7.3 6.6M19.2 13.9L16.2 14.4L16.7 17.4M16.7 6.6L16.2 9.6L19.2 10.1M7.3 17.4L7.8 14.4L4.8 13.9"
+        stroke={color}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="12" r="1.9" fill="#FFFDF9" stroke={color} strokeWidth="1.1" />
+    </svg>
+  );
+};
+
+interface PinkChristmasSnowfallProps {
+  intensified?: boolean;
+}
+
+export const PinkChristmasSnowfall: React.FC<PinkChristmasSnowfallProps> = ({
+  intensified = false,
+}) => {
+  const flakes = intensified
+    ? PINK_SNOWFLAKES
+    : PINK_SNOWFLAKES.slice(0, 16);
+
+  return (
+    <div
+      className="no-print pointer-events-none fixed inset-0 z-20 overflow-hidden select-none"
+      aria-hidden="true"
+    >
+      {flakes.map((flake, idx) => (
+        <div
+          key={idx}
+          className="pink-snowflake absolute top-0 drop-shadow-[0_1px_3px_rgba(244,114,182,0.35)]"
+          style={
+            {
+              left: `${flake.leftPct}%`,
+              animationDuration: `${flake.durationSec}s`,
+              animationDelay: `${flake.delaySec}s`,
+              '--snow-sway': `${flake.swayPx}px`,
+              '--snow-rot': `${flake.rotDeg}deg`,
+              '--snow-opacity': intensified
+                ? Math.min(0.92, flake.opacity + 0.1)
+                : flake.opacity,
+            } as React.CSSProperties
+          }
+        >
+          <PinkCrystalFlakeSvg
+            color={flake.color}
+            variant={flake.variant}
+            sizePx={intensified ? flake.sizePx + 2 : flake.sizePx}
+          />
+        </div>
+      ))}
+    </div>
+  );
+};
+
 interface FestivalMotifIllustrationProps {
   festivalId: FestivalId;
   className?: string;
@@ -209,6 +349,8 @@ interface FestivalHomeBannerProps {
   currentChoice: FestivalId | 'auto' | 'none';
   lang: Language;
   isPreviewOnly: boolean;
+  pinkSnowEnabled?: boolean;
+  onTogglePinkSnow?: () => void;
   onQuickSelectFestival?: (choice: FestivalId | 'auto' | 'none') => void;
   onOpenSwitcher: () => void;
 }
@@ -221,6 +363,8 @@ export const FestivalHomeBanner: React.FC<FestivalHomeBannerProps> = ({
   currentChoice,
   lang,
   isPreviewOnly,
+  pinkSnowEnabled = true,
+  onTogglePinkSnow,
   onQuickSelectFestival,
   onOpenSwitcher,
 }) => {
@@ -268,13 +412,29 @@ export const FestivalHomeBanner: React.FC<FestivalHomeBannerProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenSwitcher}
-          className="min-h-[40px] rounded-xl bg-white/18 hover:bg-white/28 border border-white/25 px-3.5 py-2 text-xs font-bold text-white cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
-          🎨 {lang === 'th' ? 'เปลี่ยนธีมเทศกาล' : 'Festival Themes'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onTogglePinkSnow && (
+            <button
+              type="button"
+              onClick={onTogglePinkSnow}
+              aria-pressed={pinkSnowEnabled}
+              className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                pinkSnowEnabled
+                  ? 'bg-[#FCE7F3] border-[#F9A8D4] text-[#9D174D]'
+                  : 'bg-white/12 hover:bg-white/22 border-white/25 text-white'
+              }`}
+            >
+              ❄️ {lang === 'th' ? (pinkSnowEnabled ? 'หิมะชมพู: เปิด' : 'หิมะชมพู: ปิด') : pinkSnowEnabled ? 'Pink Snow: On' : 'Pink Snow: Off'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenSwitcher}
+            className="min-h-[40px] rounded-xl bg-white/18 hover:bg-white/28 border border-white/25 px-3.5 py-2 text-xs font-bold text-white cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            🎨 {lang === 'th' ? 'เปลี่ยนธีมเทศกาล' : 'Festival Themes'}
+          </button>
+        </div>
       </div>
     );
   }
@@ -338,6 +498,20 @@ export const FestivalHomeBanner: React.FC<FestivalHomeBannerProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {onTogglePinkSnow && (
+          <button
+            type="button"
+            onClick={onTogglePinkSnow}
+            aria-pressed={pinkSnowEnabled}
+            className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              pinkSnowEnabled
+                ? 'bg-[#FCE7F3] border-[#F9A8D4] text-[#9D174D]'
+                : 'bg-white hover:bg-[#FAF6F2] border-[#EBD8C3] text-[#6E5C52]'
+            }`}
+          >
+            ❄️ {lang === 'th' ? (pinkSnowEnabled ? 'หิมะชมพู: เปิด' : 'หิมะชมพู: ปิด') : pinkSnowEnabled ? 'Pink Snow: On' : 'Pink Snow: Off'}
+          </button>
+        )}
         {onQuickSelectFestival && (
           <button
             type="button"

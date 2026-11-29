@@ -14,6 +14,7 @@ import {
   LinkedKidSession,
   LostFoundItem,
   Member,
+  MysteryBoardEvent,
   OutingTrip,
   PrivateCareMessage,
   ReturnHomePhoto,
@@ -30,6 +31,7 @@ import { sanitizeSaturdayLatePenaltyPoll } from '../utils/expressKiosk';
 import {
   migrateFreeDayFridayToSaturday,
   migrateHolidayAfternoonPhoneCommand,
+  migrateYoungerSchoolWatMueangMaiCommand,
 } from '../utils/loginCommandsPreset';
 
 export const MASTER_ADMIN_EMAIL = 'barnhem.tscf@gmail.com';
@@ -119,7 +121,8 @@ type SettingsRecordType =
   | 'friend_visit'
   | 'staff_leave'
   | 'weekly_activity_log'
-  | 'return_home_photo';
+  | 'return_home_photo'
+  | 'mystery_board';
 
 const BASE_ROW_COLUMNS = 'id, data, created_by, updated_by, created_at, updated_at';
 const SETTINGS_ROW_COLUMNS =
@@ -230,7 +233,7 @@ function serializeMemberData(member: Member): Record<string, unknown> {
     gender: member.gender === 'F' ? 'F' : 'M',
     pin: String(member.pin || '0000').slice(0, 8),
     emoji: (member.emoji || '🌟').slice(0, 16),
-    stars: Math.max(0, Number(member.stars) || 0),
+    stars: Math.round(Math.max(0, Number(member.stars) || 0) * 100) / 100,
     personalDriveUrl: safePersonalDrive,
     restrictedDocsUrl: safeRestrictedDocs,
     activeCoverStage: safeStage,
@@ -257,6 +260,7 @@ function serializeMemberData(member: Member): Record<string, unknown> {
     kitchenDuty: member.kitchenDuty,
     daily: member.daily,
     starHistory: (member.starHistory ?? []).slice(0, 25),
+    teamStarLedger: member.teamStarLedger ? stripUndefined(member.teamStarLedger) : null,
     linkedEmail: cleanEmail,
     emailLoginBonusClaimed: Boolean(member.emailLoginBonusClaimed),
   });
@@ -284,6 +288,10 @@ function deserializeMemberRow(row: BarnhemMemberRow): Member {
     allowance: d.allowance === null ? undefined : (d.allowance as Member['allowance']),
     customHouseChore:
       typeof d.customHouseChore === 'string' ? d.customHouseChore : undefined,
+    teamStarLedger:
+      d.teamStarLedger && typeof d.teamStarLedger === 'object' && !Array.isArray(d.teamStarLedger)
+        ? (d.teamStarLedger as Member['teamStarLedger'])
+        : undefined,
     linkedEmail:
       typeof d.linkedEmail === 'string' && d.linkedEmail.trim()
         ? d.linkedEmail.trim().toLowerCase()
@@ -317,6 +325,7 @@ function serializeSettingsData(settings: AppSettings): Record<string, unknown> {
     enableCoinsAndPiggyBank: Boolean(settings.enableCoinsAndPiggyBank),
     showHomeAnnouncementBox: settings.showHomeAnnouncementBox !== false,
     enableSelfieCheckIn0008: Boolean(settings.enableSelfieCheckIn0008),
+    showMysteryBoard: Boolean(settings.showMysteryBoard),
     ...(settings.organizationPreset ? { organizationPreset: settings.organizationPreset } : {}),
     ...(Array.isArray(settings.automationAddons)
       ? { automationAddons: settings.automationAddons.slice(0, 10) }
@@ -363,8 +372,17 @@ function serializeSettingsData(settings: AppSettings): Record<string, unknown> {
             : null,
         }
       : {}),
+    ...(settings.kidAwaySchedules && typeof settings.kidAwaySchedules === 'object'
+      ? { kidAwaySchedules: stripUndefined(settings.kidAwaySchedules) }
+      : {}),
     ...(settings.weekendLatePenaltyPreset
       ? { weekendLatePenaltyPreset: settings.weekendLatePenaltyPreset }
+      : {}),
+    ...(settings.youngerSchoolWatMueangMaiMigrated
+      ? { youngerSchoolWatMueangMaiMigrated: true }
+      : {}),
+    ...(settings.teamStarConfig && typeof settings.teamStarConfig === 'object'
+      ? { teamStarConfig: stripUndefined(settings.teamStarConfig) }
       : {}),
   });
 }
@@ -424,6 +442,7 @@ function deserializeSettingsRow(row: BarnhemSettingsRow): AppSettings {
     showHomeAnnouncementBox:
       d.showHomeAnnouncementBox === undefined ? true : Boolean(d.showHomeAnnouncementBox),
     enableSelfieCheckIn0008: Boolean(d.enableSelfieCheckIn0008),
+    showMysteryBoard: Boolean(d.showMysteryBoard),
     organizationPreset:
       typeof d.organizationPreset === 'string'
         ? (d.organizationPreset as AppSettings['organizationPreset'])
@@ -470,13 +489,28 @@ function deserializeSettingsRow(row: BarnhemSettingsRow): AppSettings {
       typeof d.kidAwaySecretDateKey === 'string'
         ? d.kidAwaySecretDateKey.slice(0, 16)
         : null,
+    kidAwaySchedules:
+      d.kidAwaySchedules &&
+      typeof d.kidAwaySchedules === 'object' &&
+      !Array.isArray(d.kidAwaySchedules)
+        ? (d.kidAwaySchedules as AppSettings['kidAwaySchedules'])
+        : undefined,
+    youngerSchoolWatMueangMaiMigrated: Boolean(d.youngerSchoolWatMueangMaiMigrated),
+    teamStarConfig:
+      d.teamStarConfig && typeof d.teamStarConfig === 'object' && !Array.isArray(d.teamStarConfig)
+        ? (d.teamStarConfig as AppSettings['teamStarConfig'])
+        : undefined,
   };
 
   const { settings: storePhoneMigrated } = migrateHolidayAfternoonPhoneCommand(
     rawSettings,
     INITIAL_APP_STATE.members
   );
-  const { settings: finalSettings } = migrateFreeDayFridayToSaturday(storePhoneMigrated);
+  const { settings: freeDayMigrated } = migrateFreeDayFridayToSaturday(storePhoneMigrated);
+  const { settings: finalSettings } = migrateYoungerSchoolWatMueangMaiCommand(
+    freeDayMigrated,
+    INITIAL_APP_STATE.members
+  );
   return finalSettings;
 }
 
@@ -597,6 +631,7 @@ function buildSettingsRecordsMap(state: AppState): Map<string, Record<string, un
       .filter((p) => isWithinRecentDays(p.capturedAt, 3))
       .slice(0, 30)
   );
+  put('mystery_board', (state.mysteryBoards ?? []).slice(0, 80));
   return map;
 }
 
@@ -686,6 +721,7 @@ function parseSettingsRecordRows(rows: BarnhemSettingsRow[]): Partial<AppState> 
   const staffLeaves: StaffLeaveRecord[] = [];
   const weeklyActivityLogs: WeeklyActivityLog[] = [];
   const returnHomePhotos: ReturnHomePhoto[] = [];
+  const mysteryBoards: MysteryBoardEvent[] = [];
 
   for (const row of rows) {
     if (row.id === MAIN_SETTINGS_ROW_ID) continue;
@@ -739,6 +775,9 @@ function parseSettingsRecordRows(rows: BarnhemSettingsRow[]): Partial<AppState> 
       case 'return_home_photo':
         returnHomePhotos.push(payload as unknown as ReturnHomePhoto);
         break;
+      case 'mystery_board':
+        mysteryBoards.push(payload as unknown as MysteryBoardEvent);
+        break;
     }
   }
 
@@ -752,6 +791,10 @@ function parseSettingsRecordRows(rows: BarnhemSettingsRow[]): Partial<AppState> 
   friendVisits.sort(byNewest);
   staffLeaves.sort(byNewest);
   weeklyActivityLogs.sort(byNewest);
+  mysteryBoards.sort((a, b) => {
+    const dateCmp = (b.eventDateKey || '').localeCompare(a.eventDateKey || '');
+    return dateCmp !== 0 ? dateCmp : byNewest(a, b);
+  });
   kitchenLogs.sort((a, b) => (b.verifiedAt || '').localeCompare(a.verifiedAt || ''));
   returnHomePhotos.sort((a, b) => (b.capturedAt || '').localeCompare(a.capturedAt || ''));
 
@@ -766,6 +809,7 @@ function parseSettingsRecordRows(rows: BarnhemSettingsRow[]): Partial<AppState> 
     staffLeaves,
     weeklyActivityLogs: pruneWeeklyActivityLogs(weeklyActivityLogs, new Date()),
     returnHomePhotos,
+    mysteryBoards,
   };
 }
 

@@ -43,13 +43,15 @@ export async function uploadImageToSupabaseStorage(
   if (/^https?:\/\//i.test(imageDataUrl)) {
     return { publicUrl: imageDataUrl, uploadedToStorage: true };
   }
-  if (!isSupabaseConfigured || !supabase) {
+  if (!isSupabaseConfigured() || !supabase) {
     return {
       publicUrl: imageDataUrl,
       uploadedToStorage: false,
       error: getSupabaseConfigErrorMessage('th'),
     };
   }
+
+  const targetBucket = SUPABASE_STORAGE_BUCKET || 'project_new_media';
 
   try {
     const { blob, ext, mimeType } = dataUrlToBlob(imageDataUrl);
@@ -59,7 +61,7 @@ export async function uploadImageToSupabaseStorage(
       .slice(2, 7)}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
-      .from(SUPABASE_STORAGE_BUCKET)
+      .from(targetBucket)
       .upload(objectPath, blob, {
         contentType: mimeType,
         upsert: true,
@@ -69,21 +71,21 @@ export async function uploadImageToSupabaseStorage(
       return {
         publicUrl: imageDataUrl,
         uploadedToStorage: false,
-        error: `อัปโหลดรูปเข้า Bucket "${SUPABASE_STORAGE_BUCKET}" ไม่สำเร็จ: ${formatSupabaseError(
+        error: `อัปโหลดรูปเข้า Bucket "${targetBucket}" ไม่สำเร็จ (สำรองเป็นไฟล์บีบอัดในฐานข้อมูลแทน): ${formatSupabaseError(
           uploadError
         )}`,
       };
     }
 
     const { data: urlData } = supabase.storage
-      .from(SUPABASE_STORAGE_BUCKET)
+      .from(targetBucket)
       .getPublicUrl(objectPath);
 
     if (!urlData?.publicUrl) {
       return {
         publicUrl: imageDataUrl,
         uploadedToStorage: false,
-        error: `ไม่พบ Public URL จาก Bucket "${SUPABASE_STORAGE_BUCKET}"`,
+        error: `ไม่พบ Public URL จาก Bucket "${targetBucket}"`,
       };
     }
 

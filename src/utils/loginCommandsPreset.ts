@@ -9,12 +9,14 @@ import {
 function resolveKidIds(
   kids: Member[],
   nicknames: string[],
-  fallbackIds: string[]
+  fallbackIds: string[],
+  aliases?: Record<string, string[]>
 ): string[] {
   const result: string[] = [];
   nicknames.forEach((nick, idx) => {
     const clean = nick.trim().toLowerCase();
-    const byNick = kids.find((k) => k.nickname.trim().toLowerCase() === clean);
+    const candidates = [clean, ...(aliases?.[nick] ?? []).map((a) => a.trim().toLowerCase())];
+    const byNick = kids.find((k) => candidates.includes(k.nickname.trim().toLowerCase()));
     if (byNick) {
       if (!result.includes(byNick.id)) result.push(byNick.id);
       return;
@@ -48,8 +50,9 @@ export function buildBarnhemDesignedCommandsPreset(
   );
   const youngerPlusBow = resolveKidIds(
     kids,
-    ['เก้า', 'บาส', 'ลีโอ', 'เพชร', 'หยก', 'โบว์'],
-    ['j1', 'j2', 'j3', 'j4', 'j5', 's2']
+    ['หยก', 'เพชร', 'ลีโอ', 'บาส', 'เก้า', 'โบว์'],
+    ['j5', 'j4', 'j3', 'j2', 'j1', 's2'],
+    { โบว์: ['โบ'] }
   );
   const olderSchoolKids = resolveKidIds(
     kids,
@@ -124,15 +127,15 @@ export function buildBarnhemDesignedCommandsPreset(
       emoji: '🚌',
       titleTh: 'ไปโรงเรียนเด็กเล็ก',
       titleEn: 'Go to School (Younger)',
-      descriptionTh: 'เช็คอินขึ้นรถตู้ไปโรงเรียนกลุ่มเด็กเล็ก (+10 ⭐)',
-      descriptionEn: 'School departure check-in for younger kids (+10 ⭐).',
-      startMins: 6 * 60 + 40,
+      descriptionTh: 'เช็คอินขึ้นรถตู้ / โรงเรียนวัดเมืองใหม่และพี่โบ',
+      descriptionEn: "School van check-in / Wat Mueang Mai School & P'Bow",
+      startMins: 6 * 60 + 50,
       deadlineMins: 7 * 60 + 1,
       endMins: 7 * 60 + 30,
       earlyGraceMins: 0,
       rewardStars: 10,
       penaltyPreset: 'per_minute_fine_thb',
-      penaltyNote: 'ปรับเงินรายนาที (สูงสุด 20 บาท)',
+      penaltyNote: 'ปรับนาทีละ 5 บาท (สูงสุด 20 บ.)',
       commandType: 'routine',
       daySchedule: { scope: 'school_days' },
       enabled: true,
@@ -839,4 +842,90 @@ export function migrateFreeDayFridayToSaturday(
   };
 }
 
+export function migrateYoungerSchoolWatMueangMaiCommand(
+  settings: AppSettings,
+  members: Member[] = []
+): { settings: AppSettings; changed: boolean } {
+  const existingSlot = settings.timedCommandSchedule?.morning_school;
+  const existingPerm = settings.commandPermissions?.morning_school;
 
+  const targetDescTh = 'เช็คอินขึ้นรถตู้ / โรงเรียนวัดเมืองใหม่และพี่โบ';
+  const targetPenaltyNote = 'ปรับนาทีละ 5 บาท (สูงสุด 20 บ.)';
+
+  const alreadyConfigured =
+    Boolean(settings.youngerSchoolWatMueangMaiMigrated) ||
+    (Boolean(existingSlot) &&
+      !existingSlot?.hidden &&
+      existingSlot?.titleTh === 'ไปโรงเรียนเด็กเล็ก' &&
+      existingSlot?.descriptionTh === targetDescTh &&
+      existingSlot?.startMins === 6 * 60 + 50 &&
+      existingSlot?.endMins === 7 * 60 + 30 &&
+      existingSlot?.deadlineMins === 7 * 60 + 1 &&
+      existingSlot?.penaltyNote === targetPenaltyNote);
+
+  if (alreadyConfigured) {
+    if (!settings.youngerSchoolWatMueangMaiMigrated) {
+      return {
+        changed: true,
+        settings: {
+          ...settings,
+          youngerSchoolWatMueangMaiMigrated: true,
+        },
+      };
+    }
+    return { settings, changed: false };
+  }
+
+  const kids = members.filter((m) => m.role === 'kid');
+  const youngerPlusBow = resolveKidIds(
+    kids,
+    ['หยก', 'เพชร', 'ลีโอ', 'บาส', 'เก้า', 'โบว์'],
+    ['j5', 'j4', 'j3', 'j2', 'j1', 's2'],
+    { โบว์: ['โบ'] }
+  );
+
+  const nextSchedule: Record<string, TimedScheduleSlot> = {
+    ...(settings.timedCommandSchedule ?? {}),
+    morning_school: {
+      emoji: '🚌',
+      titleTh: 'ไปโรงเรียนเด็กเล็ก',
+      titleEn: 'Go to School (Younger)',
+      descriptionTh: targetDescTh,
+      descriptionEn: "School van check-in / Wat Mueang Mai School & P'Bow",
+      startMins: 6 * 60 + 50,
+      deadlineMins: 7 * 60 + 1,
+      endMins: 7 * 60 + 30,
+      earlyGraceMins: 0,
+      rewardStars: 10,
+      penaltyPreset: 'per_minute_fine_thb',
+      penaltyNote: targetPenaltyNote,
+      commandType: 'routine',
+      daySchedule: { scope: 'school_days' },
+      enabled: true,
+      hidden: false,
+    },
+  };
+
+  const nextPermissions: Record<string, CommandAccessRule> = {
+    ...(settings.commandPermissions ?? {}),
+    morning_school: {
+      phoneFilter: 'all',
+      restrictToKidIds: true,
+      allowedKidIds:
+        youngerPlusBow.length > 0
+          ? youngerPlusBow
+          : existingPerm?.allowedKidIds ?? ['j5', 'j4', 'j3', 'j2', 'j1', 's2'],
+      authMode: 'self_tap',
+    },
+  };
+
+  return {
+    changed: true,
+    settings: {
+      ...settings,
+      timedCommandSchedule: nextSchedule,
+      commandPermissions: nextPermissions,
+      youngerSchoolWatMueangMaiMigrated: true,
+    },
+  };
+}
