@@ -5,12 +5,34 @@ declare const __SUPABASE_URL__: string;
 declare const __SUPABASE_ANON_KEY__: string;
 declare const __SUPABASE_STORAGE_BUCKET__: string;
 
+const runtimeViteEnv = (
+  import.meta as unknown as { env?: Record<string, string | undefined> }
+).env;
+
+const cleanEnvVal = (val: unknown): string => {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (
+    !trimmed ||
+    trimmed === 'MY_EXTERNAL_SUPABASE_ANON_KEY' ||
+    trimmed === 'EXTERNAL_SUPABASE_ANON_KEY' ||
+    trimmed.startsWith('MISSING_SECRET')
+  ) {
+    return '';
+  }
+  return trimmed;
+};
+
 export const SUPABASE_URL: string =
-  (typeof __SUPABASE_URL__ === 'string' && __SUPABASE_URL__.trim()) ||
+  cleanEnvVal(typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : '') ||
+  cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_URL) ||
   'https://hewwmqbmdmfvflajchce.supabase.co';
 
 export const EXTERNAL_SUPABASE_ANON_KEY: string =
-  (typeof __SUPABASE_ANON_KEY__ === 'string' && __SUPABASE_ANON_KEY__.trim()) || '';
+  cleanEnvVal(typeof __SUPABASE_ANON_KEY__ === 'string' ? __SUPABASE_ANON_KEY__ : '') ||
+  cleanEnvVal(runtimeViteEnv?.VITE_EXTERNAL_SUPABASE_ANON_KEY) ||
+  cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_ANON_KEY) ||
+  '';
 
 export const SUPABASE_STORAGE_BUCKET: string =
   (typeof __SUPABASE_STORAGE_BUCKET__ === 'string' &&

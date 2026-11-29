@@ -8,15 +8,21 @@ export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
   const supabaseUrl =
     env.VITE_SUPABASE_URL ||
+    env.NEXT_PUBLIC_SUPABASE_URL ||
     env.SUPABASE_URL ||
     'https://hewwmqbmdmfvflajchce.supabase.co';
   const rawAnonKey =
     env.EXTERNAL_SUPABASE_ANON_KEY ||
+    env.VITE_EXTERNAL_SUPABASE_ANON_KEY ||
     env.VITE_SUPABASE_ANON_KEY ||
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     env.SUPABASE_ANON_KEY ||
     '';
   const supabaseAnonKey =
-    rawAnonKey === 'MY_EXTERNAL_SUPABASE_ANON_KEY' ? '' : rawAnonKey;
+    rawAnonKey === 'MY_EXTERNAL_SUPABASE_ANON_KEY' ||
+    rawAnonKey === 'EXTERNAL_SUPABASE_ANON_KEY'
+      ? ''
+      : rawAnonKey;
 
   const rawStorageBucket =
     env.BARNHEM_STORAGE_BUCKET ||

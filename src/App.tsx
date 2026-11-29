@@ -24,6 +24,7 @@ import {
   CloudUser,
   emitPendingOAuthUrl,
   getSupabaseConfigError,
+  isSupabaseConfigured,
   signInWithGoogleCloud,
   signOutCloud,
   subscribeCloudAuth,
@@ -38,9 +39,11 @@ import {
   seedSupabaseIfEmpty,
   subscribeFoundationCloud,
   subscribeLinkedKidCloud,
+  subscribePublicSupplyRequests,
   syncLinkedKidPollVoteToCloud,
   syncLinkedKidSelfToCloud,
   syncStateDiffToCloud,
+  upsertSupplyRequestToSupabase,
 } from './services/supabaseSync';
 import { subscribeMyRegistration } from './services/platformRegistrations';
 import {
@@ -671,6 +674,42 @@ export default function App() {
       if (unsubCloud) unsubCloud();
     };
   }, [activeTenant?.orgId, state.settings.useOwnStorageOnly, persistActiveStateLocal]);
+
+  // Keep barnhem_supply_requests synced even on kiosk/tablet devices without Google login (RLS unlocked)
+  useEffect(() => {
+    if (cloudUser || activeTenant || state.settings.useOwnStorageOnly || !isSupabaseConfigured()) {
+      return;
+    }
+    const unsub = subscribePublicSupplyRequests((cloudItems) => {
+      setState((prev) => {
+        const mergedById = new Map<string, SupplyRequest>();
+        for (const item of cloudItems) {
+          if (item?.id) mergedById.set(item.id, item);
+        }
+        for (const localItem of prev.supplyRequests) {
+          if (localItem?.id && !mergedById.has(localItem.id)) {
+            mergedById.set(localItem.id, localItem);
+          }
+        }
+        const mergedList = Array.from(mergedById.values())
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          .slice(0, 120);
+        if (JSON.stringify(mergedList) === JSON.stringify(prev.supplyRequests)) {
+          return prev;
+        }
+        const next: AppState = {
+          ...prev,
+          supplyRequests: mergedList,
+        };
+        stateRef.current = next;
+        persistActiveStateLocal(next, activeTenantRef.current);
+        return next;
+      });
+    });
+    return () => {
+      unsub();
+    };
+  }, [cloudUser, activeTenant, state.settings.useOwnStorageOnly, persistActiveStateLocal]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -1529,6 +1568,39 @@ export default function App() {
     [commitStateChange]
   );
 
+  const persistSupplyRequestNow = useCallback(
+    (req: SupplyRequest) => {
+      const tenant = activeTenantRef.current;
+      if (tenant && stateRef.current.settings.useOwnStorageOnly) return;
+      if (!isSupabaseConfigured()) {
+        const msg =
+          getSupabaseConfigError(langRef.current) ||
+          'ยังไม่ได้ตั้งค่า Supabase Anon Key (EXTERNAL_SUPABASE_ANON_KEY)';
+        setCloudSyncError(msg);
+        return;
+      }
+      void upsertSupplyRequestToSupabase(req, cloudUserRef.current?.id)
+        .then(() => {
+          setCloudSyncError(null);
+        })
+        .catch((err) => {
+          console.error('Supabase barnhem_supply_requests save error:', err);
+          const msg = err instanceof Error ? err.message : String(err);
+          setCloudSyncError(msg);
+          showAlert({
+            icon: '⚠️',
+            title:
+              langRef.current === 'th'
+                ? 'บันทึกลงตาราง barnhem_supply_requests ไม่สำเร็จ'
+                : 'Failed to Save Supply Request to Supabase',
+            message: msg,
+            tone: 'pink',
+          });
+        });
+    },
+    [showAlert]
+  );
+
   const handleSubmitSupplyRequest = useCallback(
     (req: SupplyRequest) => {
       commitStateChange(
@@ -1538,12 +1610,17 @@ export default function App() {
         }),
         `Supply Request: ${req.itemName}`
       );
+      persistSupplyRequestNow(req);
     },
-    [commitStateChange]
+    [commitStateChange, persistSupplyRequestNow]
   );
 
   const handleUpdateSupplyStatus = useCallback(
     (reqId: string, status: 'approved' | 'delivered', staffName: string) => {
+      const targetReq = stateRef.current.supplyRequests.find((r) => r.id === reqId);
+      const updatedReq: SupplyRequest | null = targetReq
+        ? { ...targetReq, status, approvedBy: staffName }
+        : null;
       commitStateChange(
         (prev) => ({
           ...prev,
@@ -1553,8 +1630,11 @@ export default function App() {
         }),
         `Update Supply Request (${status})`
       );
+      if (updatedReq) {
+        persistSupplyRequestNow(updatedReq);
+      }
     },
-    [commitStateChange]
+    [commitStateChange, persistSupplyRequestNow]
   );
 
   const handleSendKindnessCard = useCallback(

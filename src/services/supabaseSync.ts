@@ -710,6 +710,118 @@ function parseSupplyRequestRows(rows: BarnhemSupplyRequestRow[]): SupplyRequest[
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 }
 
+export async function upsertSupplyRequestToSupabase(
+  req: SupplyRequest,
+  userId?: string | null
+): Promise<void> {
+  const client = requireSupabaseClient();
+  const payload = stripUndefined(req as unknown as Record<string, unknown>);
+  const rowPayload: {
+    id: string;
+    data: Record<string, unknown>;
+    created_by?: string;
+    updated_by?: string;
+  } = {
+    id: req.id,
+    data: payload,
+    ...(userId ? { created_by: userId, updated_by: userId } : {}),
+  };
+
+  const { error: insertErr } = await client
+    .from(TABLE_BARNHEM_SUPPLY_REQUESTS)
+    .insert(rowPayload);
+
+  if (!insertErr) return;
+
+  if (insertErr.code === '23505') {
+    const updatePayload: { data: Record<string, unknown>; updated_by?: string } = {
+      data: payload,
+      ...(userId ? { updated_by: userId } : {}),
+    };
+    const { error: updateErr } = await client
+      .from(TABLE_BARNHEM_SUPPLY_REQUESTS)
+      .update(updatePayload)
+      .eq('id', req.id);
+    if (updateErr) {
+      throw formatSupabaseError(TABLE_BARNHEM_SUPPLY_REQUESTS, 'UPDATE', updateErr);
+    }
+    return;
+  }
+
+  throw formatSupabaseError(TABLE_BARNHEM_SUPPLY_REQUESTS, 'INSERT', insertErr);
+}
+
+export async function pullSupplyRequestsFromSupabase(): Promise<SupplyRequest[] | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from(TABLE_BARNHEM_SUPPLY_REQUESTS)
+    .select(BASE_ROW_COLUMNS);
+  if (error) {
+    throw formatSupabaseError(TABLE_BARNHEM_SUPPLY_REQUESTS, 'SELECT', error);
+  }
+  return parseSupplyRequestRows((data ?? []) as BarnhemSupplyRequestRow[]);
+}
+
+export function subscribePublicSupplyRequests(
+  onUpdate: (items: SupplyRequest[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!supabase) return () => {};
+  const client = supabase;
+  let cancelled = false;
+  const rowsMap = new Map<string, BarnhemSupplyRequestRow>();
+
+  const emit = () => {
+    onUpdate(parseSupplyRequestRows(Array.from(rowsMap.values())));
+  };
+
+  const load = async () => {
+    try {
+      const { data, error } = await client
+        .from(TABLE_BARNHEM_SUPPLY_REQUESTS)
+        .select(BASE_ROW_COLUMNS);
+      if (cancelled) return;
+      if (error) {
+        onError?.(formatSupabaseError(TABLE_BARNHEM_SUPPLY_REQUESTS, 'SELECT', error));
+        return;
+      }
+      rowsMap.clear();
+      for (const row of (data ?? []) as BarnhemSupplyRequestRow[]) {
+        rowsMap.set(row.id, row);
+      }
+      emit();
+    } catch (err) {
+      if (!cancelled) onError?.(err);
+    }
+  };
+
+  void load();
+
+  const channel = client
+    .channel(`barnhem_supply_requests_public_${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: TABLE_BARNHEM_SUPPLY_REQUESTS },
+      (payload) => {
+        if (cancelled) return;
+        if (payload.eventType === 'DELETE') {
+          const oldId = (payload.old as Partial<BarnhemSupplyRequestRow>)?.id;
+          if (oldId) rowsMap.delete(oldId);
+        } else {
+          const row = payload.new as BarnhemSupplyRequestRow;
+          if (row?.id) rowsMap.set(row.id, row);
+        }
+        emit();
+      }
+    )
+    .subscribe();
+
+  return () => {
+    cancelled = true;
+    void client.removeChannel(channel);
+  };
+}
+
 function parseSettingsRecordRows(rows: BarnhemSettingsRow[]): Partial<AppState> {
   const announcements: Announcement[] = [];
   const polls: SecretPoll[] = [];
@@ -1418,10 +1530,11 @@ export function subscribeLinkedKidCloud(
         return;
       }
 
-      const [membersRes, rewardsRes, settingsRes] = await Promise.all([
+      const [membersRes, rewardsRes, settingsRes, supplyRes] = await Promise.all([
         client.from(TABLE_BARNHEM_MEMBERS).select(BASE_ROW_COLUMNS),
         client.from(TABLE_BARNHEM_REWARDS).select(BASE_ROW_COLUMNS),
         client.from(TABLE_BARNHEM_SETTINGS).select(SETTINGS_ROW_COLUMNS),
+        client.from(TABLE_BARNHEM_SUPPLY_REQUESTS).select(BASE_ROW_COLUMNS),
       ]);
 
       if (cancelled) return;
@@ -1459,10 +1572,14 @@ export function subscribeLinkedKidCloud(
         const settingsRecs = parseSettingsRecordRows(
           (settingsRes.data ?? []) as BarnhemSettingsRow[]
         );
+        const cloudSupplyRequests = !supplyRes.error
+          ? parseSupplyRequestRows((supplyRes.data ?? []) as BarnhemSupplyRequestRow[])
+          : undefined;
         onSafeRecordsUpdate({
           announcements: settingsRecs.announcements ?? [],
           polls: settingsRecs.polls ?? [],
           trips: settingsRecs.trips ?? [],
+          ...(cloudSupplyRequests ? { supplyRequests: cloudSupplyRequests } : {}),
           ...(rewardsPatch.shopItems ? { shopItems: rewardsPatch.shopItems } : {}),
         });
       }
@@ -1493,6 +1610,13 @@ export function subscribeLinkedKidCloud(
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: TABLE_BARNHEM_REWARDS },
+      () => {
+        if (!cancelled) void init();
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: TABLE_BARNHEM_SUPPLY_REQUESTS },
       () => {
         if (!cancelled) void init();
       }
