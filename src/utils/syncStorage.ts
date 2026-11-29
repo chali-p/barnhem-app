@@ -1,10 +1,8 @@
 import {
   createEmptyDaily,
-  createUrgentFreedayPoll,
   INITIAL_APP_STATE,
   LEGACY_KID_PIN_MIGRATIONS,
   TARGET_NOV25_KID_PINS,
-  URGENT_FREEDAY_POLL_ID,
 } from '../data/initialData';
 import { AppState, ReturnHomePhoto } from '../types/barnhem';
 import { pruneWeeklyActivityLogs } from './activityLogRetention';
@@ -24,7 +22,6 @@ import { getDateKey } from './timeRules';
 
 const STORAGE_KEY = 'barnhem_super_app_v1';
 const PIN_BATCH_NOV25_KEY = 'barnhem_pin_batch_nov25_v1';
-const URGENT_POLL_FREEDAY_V1_SEEDED_KEY = 'barnhem_urgent_poll_freeday_v1_seeded';
 
 export function loadAppState(): AppState {
   const todayKey = getDateKey(new Date());
@@ -142,17 +139,11 @@ export function loadAppState(): AppState {
       changed: didRolloverTeamRound,
     } = rolloverTeamRoundIfNewDay(mergedMembers, migratedSettings, new Date());
 
-    const sanitizedPolls = sanitizeSecretPolls(
-      Array.isArray(parsed.polls)
-        ? parsed.polls.filter((p) => p.id !== 'poll_weekend_activity')
-        : []
-    );
-    const shouldSeedUrgentFreeday =
-      !localStorage.getItem(URGENT_POLL_FREEDAY_V1_SEEDED_KEY) &&
-      !sanitizedPolls.some((p) => p.id === URGENT_FREEDAY_POLL_ID);
-    const finalPolls = shouldSeedUrgentFreeday
-      ? [createUrgentFreedayPoll(), ...sanitizedPolls]
-      : sanitizedPolls;
+    const rawParsedPolls = Array.isArray(parsed.polls)
+      ? parsed.polls.filter((p) => p && p.id !== 'poll_weekend_activity')
+      : [];
+    const finalPolls = sanitizeSecretPolls(rawParsedPolls);
+    const didSanitizePolls = finalPolls !== rawParsedPolls;
 
     const nextState: AppState = {
       members: rolledMembers,
@@ -197,7 +188,7 @@ export function loadAppState(): AppState {
       didMigrateYoungerSchool ||
       didMigrateZeroStars ||
       didRolloverTeamRound ||
-      shouldSeedUrgentFreeday
+      didSanitizePolls
     ) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
@@ -206,9 +197,6 @@ export function loadAppState(): AppState {
         }
         if (shouldRunZeroStarMigration) {
           localStorage.setItem(CLEAR_STARS_ZERO_NOV28_STORAGE_KEY, 'done');
-        }
-        if (shouldSeedUrgentFreeday) {
-          localStorage.setItem(URGENT_POLL_FREEDAY_V1_SEEDED_KEY, '1');
         }
       } catch {
         // Ignore storage write errors

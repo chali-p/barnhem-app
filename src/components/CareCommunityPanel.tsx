@@ -414,6 +414,22 @@ export const CareCommunityPanel: React.FC<CareCommunityPanelProps> = ({
           </form>
 
           <div className="lg:col-span-7 space-y-3 max-h-80 overflow-y-auto">
+            {polls.some((p) => !p.closed) && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#EE9CAF] bg-[#FFF5F7] px-3 py-2 text-xs">
+                <span className="font-bold text-[#8B1D36]">
+                  🗳️ {lang === 'th' ? `มีโหวตที่เปิดอยู่ ${polls.filter((p) => !p.closed).length} หัวข้อ` : `${polls.filter((p) => !p.closed).length} open poll(s)`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    polls.filter((p) => !p.closed).forEach((p) => onToggleClosePoll(p.id));
+                  }}
+                  className="rounded-lg bg-[#8B1D36] hover:bg-[#6E1428] px-3 py-1 text-xs font-extrabold text-white cursor-pointer shrink-0"
+                >
+                  🔒 {lang === 'th' ? 'ปิดโหวตที่เปิดอยู่ทั้งหมด' : 'Close All Open Polls'}
+                </button>
+              </div>
+            )}
             {polls.map((poll) => {
               const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
               return (

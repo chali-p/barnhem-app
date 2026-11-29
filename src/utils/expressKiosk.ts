@@ -1199,13 +1199,30 @@ export function isOtherSuggestionPollOptionLabel(label: string): boolean {
   );
 }
 
-const SATURDAY_PENALTY_POLL_AUTO_CLOSE_CUTOFF_MS = Date.parse('2026-11-28T13:00:00.000Z');
+const LEGACY_OPEN_POLL_AUTO_CLOSE_CUTOFF_MS = Date.parse('2026-11-29T16:10:00.000Z');
 
 export function sanitizeSaturdayLatePenaltyPoll(poll: SecretPoll): {
   poll: SecretPoll;
   changed: boolean;
 } {
+  const createdMs = Date.parse(poll.createdAt || '');
+  const shouldAutoCloseLegacy =
+    !poll.closed &&
+    !poll.reopenedAfterAutoClose &&
+    (poll.id === 'poll_urgent_freeday_sunday_rules_v1' ||
+      !Number.isFinite(createdMs) ||
+      createdMs < LEGACY_OPEN_POLL_AUTO_CLOSE_CUTOFF_MS);
+
   if (!isSaturdayLatePenaltyPollQuestion(poll.question)) {
+    if (shouldAutoCloseLegacy) {
+      return {
+        changed: true,
+        poll: {
+          ...poll,
+          closed: true,
+        },
+      };
+    }
     return { poll, changed: false };
   }
 
@@ -1219,11 +1236,7 @@ export function sanitizeSaturdayLatePenaltyPoll(poll: SecretPoll): {
     nextOptions.length !== poll.options.length ||
     !nextOptions.every((opt, idx) => opt.id === poll.options[idx]?.id);
 
-  const createdMs = Date.parse(poll.createdAt || '');
-  const shouldAutoClose =
-    !poll.closed &&
-    !poll.reopenedAfterAutoClose &&
-    (!Number.isFinite(createdMs) || createdMs < SATURDAY_PENALTY_POLL_AUTO_CLOSE_CUTOFF_MS);
+  const shouldAutoClose = shouldAutoCloseLegacy;
 
   if (!optionsChanged && !shouldAutoClose) {
     return { poll, changed: false };

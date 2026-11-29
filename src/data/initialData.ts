@@ -1025,13 +1025,13 @@ export function createUrgentFreedayPoll(): SecretPoll {
       { id: 'opt_urgent_freeday_sat', label: 'ช่องที่ 2: ฟรีเดย์วันเสาร์', votes: 0 },
     ],
     votedKidIds: [],
-    closed: false,
+    closed: true,
     authorName: 'พี่กิ๊ก (Creator)',
     createdAt: '2026-11-28T06:27:00.000Z',
   };
 }
 
-export const INITIAL_POLLS: SecretPoll[] = [createUrgentFreedayPoll()];
+export const INITIAL_POLLS: SecretPoll[] = [];
 
 export const INITIAL_TRIPS: OutingTrip[] = [];
 

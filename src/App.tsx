@@ -19,11 +19,7 @@ import { StaffSystemGuideView } from './components/StaffSystemGuideView';
 import { StaffView } from './components/StaffView';
 import { TimestampCameraModal } from './components/TimestampCameraModal';
 import { TutorView } from './components/TutorView';
-import {
-  createEmptyDaily,
-  createUrgentFreedayPoll,
-  URGENT_FREEDAY_POLL_ID,
-} from './data/initialData';
+import { createEmptyDaily } from './data/initialData';
 import {
   CloudUser,
   emitPendingOAuthUrl,
@@ -607,35 +603,6 @@ export default function App() {
                 if (sanitizedLocalPolls.length > 0) {
                   resolvedPatch = { ...patch, polls: sanitizedLocalPolls };
                   shouldPushLocalPolls = true;
-                }
-              }
-
-              if (isFirstRecordsMerge) {
-                const currentCloudPolls = resolvedPatch.polls ?? [];
-                const hasUrgentInCloud = currentCloudPolls.some(
-                  (p) => p.id === URGENT_FREEDAY_POLL_ID
-                );
-                let urgentCloudSeeded = false;
-                try {
-                  urgentCloudSeeded =
-                    localStorage.getItem('barnhem_urgent_poll_freeday_v1_cloud_pushed') === '1';
-                } catch {
-                  urgentCloudSeeded = false;
-                }
-                if (!hasUrgentInCloud && !urgentCloudSeeded) {
-                  const seededUrgentPoll =
-                    baseLocal.polls.find((p) => p.id === URGENT_FREEDAY_POLL_ID) ??
-                    createUrgentFreedayPoll();
-                  resolvedPatch = {
-                    ...resolvedPatch,
-                    polls: [seededUrgentPoll, ...currentCloudPolls],
-                  };
-                  shouldPushLocalPolls = true;
-                  try {
-                    localStorage.setItem('barnhem_urgent_poll_freeday_v1_cloud_pushed', '1');
-                  } catch {
-                    // ignore storage errors
-                  }
                 }
               }
 
