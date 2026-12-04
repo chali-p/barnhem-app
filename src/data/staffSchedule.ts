@@ -472,13 +472,11 @@ export function getShiftCoverageAtDateTime(
     evaluateSlot('D', 'กะเย็น D', 'Evening D', '15:00–23:00', row.shiftDTh, leavesForDate, minutesOfDay);
   }
 
-  // Night Watch
-  if (minutesOfDay >= 23 * 60) {
-    evaluateSlot('NW', 'เวรไนท์วอช (คืนนี้)', 'Night Watch', '23:00–05:30', row.nightWatchTh, leavesForDate, minutesOfDay);
-  } else if (minutesOfDay < 5 * 60 + 30) {
-    // Overnight from previous evening: evaluate against previous date's leaves (full_day or afternoon_from_time)
+  // Night Watch (01:00–03:00)
+  if (minutesOfDay >= 1 * 60 && minutesOfDay <= 3 * 60) {
+    // Overnight from scheduled Night Watch roster (evaluate previous evening's leaves too)
     const overnightLeaves = leavesForPrevDate.filter((l) => l.span !== 'morning');
-    evaluateSlot('NW', 'เวรไนท์วอช (ต่อเนื่องเมื่อคืน)', 'Overnight Watch', '23:00–05:30', prevRow.nightWatchTh, overnightLeaves, 23 * 60 + 30);
+    evaluateSlot('NW', 'เวรไนท์วอช (01:00–03:00)', 'Night Watch', '01:00–03:00', prevRow.nightWatchTh, overnightLeaves, 23 * 60 + 30);
   }
 
   // Gather deduplicated active personnel, substitutes, and on-leave personnel at this exact time
@@ -637,7 +635,7 @@ export function analyzeStaffLeaveImpact(
   if (parseRosterNames(row.nightWatchTh).includes(staffName) && span !== 'morning') {
     hasNightWatch = true;
     needsSubstitute = true;
-    affectedDuties.push('🌙 เวรไนท์วอชคืนนี้ (23:00–05:30)');
+    affectedDuties.push('🌙 เวรไนท์วอช (01:00–03:00)');
   }
 
   // Driving

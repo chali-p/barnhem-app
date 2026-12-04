@@ -2525,6 +2525,59 @@ export function doesKidHavePhone(
   return !withoutList.includes(kidId);
 }
 
+export interface KidLoginPermissionStatus {
+  allowed: boolean;
+  reason: 'has_phone' | 'manual_allow' | 'blocked';
+  hasPhone: boolean;
+  manuallyAllowed: boolean;
+  phoneLoginEnabled: boolean;
+}
+
+export function getKidLoginPermission(
+  kidId: string,
+  settings?: Partial<AppSettings>
+): KidLoginPermissionStatus {
+  const phoneLoginEnabled = settings?.allowPhoneKidsLogin !== false;
+  const hasPhone = doesKidHavePhone(kidId, settings);
+  const manuallyAllowed = Array.isArray(settings?.allowedKidLoginIds)
+    ? settings.allowedKidLoginIds.includes(kidId)
+    : false;
+
+  if (manuallyAllowed) {
+    return {
+      allowed: true,
+      reason: 'manual_allow',
+      hasPhone,
+      manuallyAllowed,
+      phoneLoginEnabled,
+    };
+  }
+  if (phoneLoginEnabled && hasPhone) {
+    return {
+      allowed: true,
+      reason: 'has_phone',
+      hasPhone,
+      manuallyAllowed,
+      phoneLoginEnabled,
+    };
+  }
+  return {
+    allowed: false,
+    reason: 'blocked',
+    hasPhone,
+    manuallyAllowed,
+    phoneLoginEnabled,
+  };
+}
+
+export function canKidLoginFromHome(
+  kid: Member,
+  settings?: Partial<AppSettings>
+): boolean {
+  if (kid.role !== 'kid') return false;
+  return getKidLoginPermission(kid.id, settings).allowed;
+}
+
 export function canKidUseCommand(
   commandId: string,
   kid: Member,

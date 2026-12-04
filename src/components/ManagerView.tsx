@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CloudUser } from '../supabase';
 import {
   Announcement,
@@ -12,30 +12,27 @@ import {
   ModalAlertPayload,
   OutingTrip,
   PrivateCareMessage,
+  ReturnHomePhoto,
   SecretPoll,
   SickReport,
   StaffLeaveRecord,
   SupplyRequest,
 } from '../types/barnhem';
-import {
-  formatLeaveKindTh,
-  formatLeaveSpanTh,
-  formatMinutesToHHMM,
-  getShiftCoverageAtDateTime,
-} from '../data/staffSchedule';
+import { subscribeNanny2027Realtime } from '../services/supabaseSync';
 import { downloadKidsSummaryCsv } from '../utils/csvExport';
+import { getNanny2027OnDutyNow } from '../utils/nanny2027Logic';
+import { loadNanny2027State, normalizeNanny2027State } from '../utils/nanny2027Storage';
 import {
   formatPinAttemptsHint,
   formatPinLockoutMessage,
   usePinGuard,
 } from '../utils/pinGuard';
 import { getDateKey } from '../utils/timeRules';
+import { BarnhemNanny2027View } from './BarnhemNanny2027View';
 import { CareCommunityPanel } from './CareCommunityPanel';
 import { PinPadModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
-import { StaffLeavePanel } from './StaffLeavePanel';
-import { StaffRosterPanel } from './StaffRosterPanel';
 
 interface ManagerViewProps {
   state: AppState;
@@ -92,6 +89,10 @@ interface ManagerViewProps {
   onCancelLeave: (leaveId: string) => void;
   onAddSickReport?: (report: SickReport) => void;
   onResolveSick?: (reportId: string) => void;
+  onOpenNanny2027?: () => void;
+  orgName?: string;
+  onSaveReturnHomePhoto?: (photo: ReturnHomePhoto) => void;
+  onDeleteReturnHomePhoto?: (photoId: string) => void;
   onShowAlert: (payload: ModalAlertPayload) => void;
 }
 
@@ -141,11 +142,53 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
   onCancelLeave,
   onAddSickReport,
   onResolveSick,
+  onOpenNanny2027,
+  orgName = 'Barnhem Care & Kids',
+  onSaveReturnHomePhoto,
+  onDeleteReturnHomePhoto,
   onShowAlert,
 }) => {
   const [pinInput, setPinInput] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const pinGuard = usePinGuard('manager');
+  const [nanny2027State, setNanny2027State] = useState(() => loadNanny2027State());
+  const [nannyAdminSignal, setNannyAdminSignal] = useState(0);
+  const [nannyCollapsed, setNannyCollapsed] = useState(false);
+
+  useEffect(() => {
+    const syncLocal = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail === 'object') {
+        setNanny2027State(normalizeNanny2027State(detail));
+      } else {
+        setNanny2027State(loadNanny2027State());
+      }
+    };
+    window.addEventListener('barnhem-nanny2027-updated', syncLocal);
+    const unsub = subscribeNanny2027Realtime(
+      (payload) => setNanny2027State(normalizeNanny2027State(payload)),
+      () => {}
+    );
+    return () => {
+      window.removeEventListener('barnhem-nanny2027-updated', syncLocal);
+      unsub();
+    };
+  }, []);
+
+  const nannyLiveSummary = useMemo(
+    () => getNanny2027OnDutyNow(nanny2027State, now),
+    [nanny2027State, now]
+  );
+
+  const handleOpenNannyAdmin = () => {
+    setNannyCollapsed(false);
+    setNannyAdminSignal((prev) => prev + 1);
+    window.setTimeout(() => {
+      document
+        .getElementById('barnhem-nanny-2027-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
 
   const managers = members.filter((m) => m.role === 'manager');
   const kids = members.filter((m) => m.role === 'kid');
@@ -280,17 +323,6 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
   const allActiveSick = sickReports.filter((r) => !r.resolved);
   const totalStars = kids.reduce((acc, k) => acc + k.stars, 0);
   const totalFines = kids.reduce((acc, k) => acc + k.penalty.lateFineThb, 0);
-  const staffLeaves = state.staffLeaves ?? [];
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const todayCoverage = getShiftCoverageAtDateTime(
-    now,
-    nowMinutes,
-    staffLeaves,
-    state.settings.isPublicHolidayToday
-  );
-  const upcomingLeaves = staffLeaves.filter(
-    (l) => l.status === 'active' && l.dateKey >= todayKey
-  );
 
   return (
     <div className="space-y-6">
@@ -308,6 +340,18 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenNannyAdmin}
+            className="min-h-[42px] rounded-2xl border border-[#F2BAC7] bg-[#FFF0F4] hover:bg-[#FADADD] px-4 py-2 text-sm font-bold text-[#8A2945] cursor-pointer"
+          >
+            🛡️ {lang === 'en' ? 'Admin Mode' : 'โหมดแอดมิน'}
+            {nannyLiveSummary.pendingLeaveCount > 0 && (
+              <span className="ml-1.5 font-extrabold text-amber-600 tabular-nums">
+                ({nannyLiveSummary.pendingLeaveCount})
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => downloadKidsSummaryCsv(state, now)}
@@ -336,91 +380,58 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
         onShowAlert={onShowAlert}
       />
 
-      {/* Live On-Duty Snapshot & Urgent Staff Leave Alerts */}
+      {/* Live Barnhem Nanny 2027 Snapshot & Leave Status */}
       <section
         className={`rounded-[24px] border-2 p-4 pastel-shadow space-y-2 ${
-          todayCoverage.leavesForDate.length > 0 || todayCoverage.alertsTh.length > 0
+          nannyLiveSummary.pendingLeaveCount > 0 || nannyLiveSummary.todayLeaveCount > 0
             ? 'border-[#EE9CAF] bg-gradient-to-r from-[#FFF1F4] to-[#FFF9EE]'
             : 'border-[#B8DEC9] bg-gradient-to-r from-[#EFFAF6] to-[#F7FBFF]'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs sm:text-sm font-extrabold text-[#3D322C]">
-            {todayCoverage.leavesForDate.length > 0 || todayCoverage.alertsTh.length > 0
+            {nannyLiveSummary.pendingLeaveCount > 0 || nannyLiveSummary.todayLeaveCount > 0
               ? lang === 'en'
-                ? '🚨 Staff Leave Alert & Live Shift Duty'
-                : '🚨 แจ้งเตือนพี่เลี้ยงลางาน & ผู้เข้าเวรตอนนี้'
+                ? `🗓️ Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} · Leave & Live Duty`
+                : `🗓️ Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} · วันลา & ผู้เข้าเวรตอนนี้`
               : lang === 'en'
-              ? '🛡️ Live Staff Duty Status'
-              : '🛡️ สถานะเวรพี่เลี้ยงเข้างานตอนนี้'}
+              ? `🛡️ Live Staff Duty Status (Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)})`
+              : `🛡️ สถานะเวรพี่เลี้ยงเข้างานตอนนี้ (Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)})`}
             <span className="ml-2 font-bold text-[#1B544A]">
-              · 🕒 {formatMinutesToHHMM(nowMinutes)} น.:{' '}
-              {todayCoverage.onDutyNowNames.length > 0
-                ? todayCoverage.onDutyNowNames.join(', ')
+              · 🕒 {nannyLiveSummary.effectiveHHMM} น.:{' '}
+              {(lang === 'en' ? nannyLiveSummary.onDutyNamesEn : nannyLiveSummary.onDutyNamesTh).length > 0
+                ? (lang === 'en' ? nannyLiveSummary.onDutyNamesEn : nannyLiveSummary.onDutyNamesTh).join(', ')
                 : lang === 'en'
-                ? 'No active duty covered!'
-                : 'ยังไม่มีผู้เข้าเวร!'}
+                ? 'No active duty'
+                : 'ไม่มีผู้เข้าเวรในเวลานี้'}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              document
-                .getElementById('staff-leave-section')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-            className="rounded-xl bg-[#3D322C] hover:bg-[#29201B] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
-          >
-            {lang === 'en'
-              ? `Staff Leave & Future Duty (${upcomingLeaves.length}) ↓`
-              : `จัดการการลา / เช็คเวรล่วงหน้า (${upcomingLeaves.length}) ↓`}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenNannyAdmin}
+              className="rounded-xl border border-[#F2BAC7] bg-[#FFF0F4] hover:bg-[#FADADD] text-[#8A2945] px-3 py-1.5 text-xs font-bold cursor-pointer"
+            >
+              🛡️ {lang === 'en' ? 'Admin Mode' : 'โหมดแอดมิน'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNannyCollapsed(false);
+                window.setTimeout(() => {
+                  document
+                    .getElementById('barnhem-nanny-2027-section')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 40);
+              }}
+              className="rounded-xl bg-[#3D322C] hover:bg-[#29201B] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+            >
+              {lang === 'en'
+                ? `Open Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} (${nannyLiveSummary.pendingLeaveCount}) ↓`
+                : `เปิดตารางงานใหม่ Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} (${nannyLiveSummary.pendingLeaveCount}) ↓`}
+            </button>
+          </div>
         </div>
-
-        {todayCoverage.alertsTh.map((a, idx) => (
-          <div
-            key={idx}
-            className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-              a.severity === 'critical'
-                ? 'bg-[#FFE2E8] border border-[#E58AA0] text-[#8B1D36]'
-                : 'bg-[#FFF5BA] border border-[#E8C84A] text-[#5A4208]'
-            }`}
-          >
-            {a.text}
-          </div>
-        ))}
-
-        {upcomingLeaves.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {upcomingLeaves.slice(0, 6).map((l) => (
-              <div
-                key={l.id}
-                className="rounded-xl border border-[#F3C5CE] bg-white px-3 py-1.5 text-xs flex flex-wrap items-center gap-2"
-              >
-                <span className="font-extrabold text-[#3D322C]">
-                  [{l.dateKey === todayKey ? 'วันนี้' : l.dateKey}] {formatLeaveKindTh(l.kind)} · {l.staffName}
-                </span>
-                <span className="text-[#6E5C52]">{formatLeaveSpanTh(l)}</span>
-                <span className="font-bold text-[#1A5E52]">
-                  → แทน: {l.substituteName || 'ยังไม่ระบุคนแทน'}
-                </span>
-                {!l.acknowledgedBy ? (
-                  <button
-                    type="button"
-                    onClick={() => onAcknowledgeLeave(l.id, loggedInManager.nickname)}
-                    className="rounded-lg bg-[#D4F0F0] hover:bg-[#BBE5E1] px-2 py-0.5 text-[11px] font-bold text-[#144740] cursor-pointer"
-                  >
-                    ✓ {lang === 'en' ? 'Acknowledge' : 'กดรับทราบ'}
-                  </button>
-                ) : (
-                  <span className="text-[11px] font-bold text-[#1D544C]">
-                    ✓ {l.acknowledgedBy}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       {/* 4 KPI Overview Cards */}
@@ -471,6 +482,28 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Barnhem Nanny Schedule, Time Clock, Night Watch, Leave & Direct Admin Mode */}
+      <BarnhemNanny2027View
+        embedded
+        allowDirectAdmin
+        lang={lang}
+        now={now}
+        cloudUser={cloudUser}
+        onToggleLang={() => {}}
+        onShowAlert={onShowAlert}
+        onBackHome={() => {}}
+        collapsed={nannyCollapsed}
+        onToggleCollapse={() => setNannyCollapsed((v) => !v)}
+        onOpenFullScreen={onOpenNanny2027}
+        openAdminSignal={nannyAdminSignal}
+        orgName={orgName}
+        returnHomePhotos={state.returnHomePhotos ?? []}
+        returnHomeDriveUrl={state.settings.returnHomeDriveUrl}
+        syncWebhookUrl={state.settings.syncWebhookUrl}
+        onSaveReturnHomePhoto={onSaveReturnHomePhoto}
+        onDeleteReturnHomePhoto={onDeleteReturnHomePhoto}
+      />
 
       {/* Angpao & Gift Sender (Shows on Kid Profile Box for 1 Day of Sent Date) */}
       <section className="rounded-[28px] border-2 border-[#F3B7C0] bg-gradient-to-br from-[#FFF9F2] to-[#FFF2F5] p-5 pastel-shadow space-y-4">
@@ -842,31 +875,6 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
             </tbody>
           </table>
         </div>
-      </section>
-
-      {/* Staff Sudden Leave & Live/Future Shift Duty Radar */}
-      <StaffLeavePanel
-        actorName={loggedInManager.nickname}
-        members={members}
-        staffLeaves={staffLeaves}
-        now={now}
-        lang={lang}
-        isPublicHolidayToday={state.settings.isPublicHolidayToday}
-        isLeadership
-        onSubmitLeave={onSubmitStaffLeave}
-        onUpdateLeaveSubstitute={onUpdateLeaveSubstitute}
-        onAcknowledgeLeave={onAcknowledgeLeave}
-        onCancelLeave={onCancelLeave}
-        onShowAlert={onShowAlert}
-      />
-
-      <section className="rounded-[28px] border-2 border-[#C4DCF0] bg-[#FFFDF9] p-5 pastel-shadow">
-        <StaffRosterPanel
-          now={now}
-          lang={lang}
-          isPublicHolidayToday={state.settings.isPublicHolidayToday}
-          staffLeaves={staffLeaves}
-        />
       </section>
 
       <section className="rounded-[28px] border-2 border-[#F2B8CB] bg-[#FFFDF9] p-5 pastel-shadow">

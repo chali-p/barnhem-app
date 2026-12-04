@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CloudUser } from '../supabase';
 import { createEmptyDaily, DEFAULT_SYNC_URL } from '../data/initialData';
 import {
@@ -23,12 +23,7 @@ import {
   SupplyRequest,
   WeeklyActivityLog,
 } from '../types/barnhem';
-import {
-  formatLeaveKindTh,
-  formatLeaveSpanTh,
-  formatMinutesToHHMM,
-  getShiftCoverageAtDateTime,
-} from '../data/staffSchedule';
+import { subscribeNanny2027Realtime } from '../services/supabaseSync';
 import { downloadKidsSummaryCsv } from '../utils/csvExport';
 import {
   applyWeekendHolidayLatePenaltyToMember,
@@ -37,6 +32,8 @@ import {
   playKioskChime,
 } from '../utils/expressKiosk';
 import { getDailyHouseChoreForKid } from '../utils/houseChores';
+import { getNanny2027OnDutyNow } from '../utils/nanny2027Logic';
+import { loadNanny2027State, normalizeNanny2027State } from '../utils/nanny2027Storage';
 import {
   computeGoldenPoolBalance,
   createInitialAllowanceState,
@@ -54,6 +51,7 @@ import {
 } from '../utils/pinGuard';
 import { getDateKey } from '../utils/timeRules';
 import { formatStarCount, grantManualMentorBonusToKid } from '../utils/teamStars';
+import { BarnhemNanny2027View } from './BarnhemNanny2027View';
 import { CareCommunityPanel } from './CareCommunityPanel';
 import { PinPadModal, QrScannerModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
@@ -61,10 +59,8 @@ import { GoldenPiggySvg, PinkPiggySvg } from './PiggyBankSvg';
 import { KidAwayScheduleManager } from './KidAwayScheduleManager';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
-import { StaffLeavePanel } from './StaffLeavePanel';
-import { StaffRosterPanel } from './StaffRosterPanel';
 import { TeamStarsManagerPanel } from './TeamStarsManagerPanel';
-import { TimestampCameraModal } from './TimestampCameraModal';
+import { CameraLensIcon, TimestampCameraModal } from './TimestampCameraModal';
 import { WeeklyActivityLogPanel } from './WeeklyActivityLogPanel';
 
 interface StaffViewProps {
@@ -213,6 +209,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [staffQrOpen, setStaffQrOpen] = useState(false);
   const [timestampGalleryOpen, setTimestampGalleryOpen] = useState(false);
+  const [timestampCameraTab, setTimestampCameraTab] = useState<'camera' | 'gallery'>('gallery');
   const [quickKidSearch, setQuickKidSearch] = useState('');
   const [quickGroupFilter, setQuickGroupFilter] = useState<0 | KidGroup>(0);
   const [selectedQuickKidId, setSelectedQuickKidId] = useState<string | null>(null);
@@ -258,16 +255,29 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const eco = getEconomyConfig(state.settings);
   const goldenPoolLogs = state.goldenPoolLogs ?? [];
   const goldenPoolBalance = computeGoldenPoolBalance(goldenPoolLogs);
-  const staffLeaves = state.staffLeaves ?? [];
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const todayCoverage = getShiftCoverageAtDateTime(
-    now,
-    nowMinutes,
-    staffLeaves,
-    state.settings.isPublicHolidayToday
-  );
-  const todayActiveLeaves = staffLeaves.filter(
-    (l) => l.status === 'active' && l.dateKey >= todayKey
+  const [nanny2027State, setNanny2027State] = useState(() => loadNanny2027State());
+  useEffect(() => {
+    const syncLocal = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail === 'object') {
+        setNanny2027State(normalizeNanny2027State(detail));
+      } else {
+        setNanny2027State(loadNanny2027State());
+      }
+    };
+    window.addEventListener('barnhem-nanny2027-updated', syncLocal);
+    const unsub = subscribeNanny2027Realtime(
+      (payload) => setNanny2027State(normalizeNanny2027State(payload)),
+      () => {}
+    );
+    return () => {
+      window.removeEventListener('barnhem-nanny2027-updated', syncLocal);
+      unsub();
+    };
+  }, []);
+  const nannyLiveSummary = useMemo(
+    () => getNanny2027OnDutyNow(nanny2027State, now),
+    [nanny2027State, now]
   );
   const pinGuard = usePinGuard('staff');
 
@@ -523,24 +533,51 @@ export const StaffView: React.FC<StaffViewProps> = ({
             type="button"
             onClick={() => {
               document
-                .getElementById('staff-leave-section')
+                .getElementById('barnhem-nanny-2027-section')
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
             className={`min-h-[42px] rounded-2xl border px-3.5 py-2 text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
-              todayCoverage.leavesForDate.length > 0 || todayCoverage.alertsTh.length > 0
+              nannyLiveSummary.pendingLeaveCount > 0 || nannyLiveSummary.todayLeaveCount > 0
                 ? 'bg-[#FFE4E8] hover:bg-[#FFD0D8] border-[#EE9CAF] text-[#8B1D36]'
                 : 'bg-[#FFF5BA] hover:bg-[#FCEB8E] border-[#F0D568] text-[#5A4208]'
             }`}
           >
-            🏖️ {lang === 'th' ? 'แจ้งลางานพี่เลี้ยง' : 'Staff Leave'}
-            {todayActiveLeaves.length > 0 ? ` (${todayActiveLeaves.length})` : ''}
+            🗓️{' '}
+            {lang === 'th'
+              ? `ตารางงาน & วันลา Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)}`
+              : `Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} Schedule`}
+            {nannyLiveSummary.pendingLeaveCount > 0 ? ` (${nannyLiveSummary.pendingLeaveCount})` : ''}
           </button>
           <button
             type="button"
-            onClick={() => setTimestampGalleryOpen(true)}
+            onClick={() => {
+              setTimestampCameraTab('camera');
+              setTimestampGalleryOpen(true);
+            }}
+            className="min-h-[44px] rounded-2xl border-2 border-[#E6B3C2] bg-gradient-to-br from-[#FFFDF9] via-[#FFF2F6] to-[#F7EEFA] hover:from-[#FFF5F8] hover:to-[#EFE4FA] pl-2 pr-3.5 py-1.5 flex items-center gap-2.5 text-left cursor-pointer shadow-[0_3px_0_#E6B8C6] active:translate-y-[1px] active:shadow-none transition-all group"
+          >
+            <span className="relative w-8 h-8 rounded-full border-2 border-[#F5C9D6] bg-gradient-to-br from-[#C03E62] to-[#8A2945] flex items-center justify-center text-white shadow-xs shrink-0 group-hover:scale-105 transition-transform">
+              <CameraLensIcon className="w-4 h-4" />
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#34D399] border border-white" />
+            </span>
+            <span className="leading-tight">
+              <span className="block text-xs sm:text-sm font-extrabold text-[#8A2945]">
+                {lang === 'th' ? 'กล้อง Time Stamp' : 'Time Stamp Camera'}
+              </span>
+              <span className="block text-[10px] font-bold text-[#9C6676]">
+                {lang === 'th' ? 'กรอบ Barnhem Nanny' : 'Barnhem Nanny Frame'}
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTimestampCameraTab('gallery');
+              setTimestampGalleryOpen(true);
+            }}
             className="min-h-[42px] rounded-2xl border border-[#8FD4C6] bg-[#E8FAF6] hover:bg-[#D5F4EC] px-3.5 py-2 text-xs sm:text-sm font-extrabold text-[#114A42] cursor-pointer"
           >
-            📸 {lang === 'th' ? `คลังภาพเช็คอิน (${todayTimestampPhotos.length}) & Sheet` : `Check-In Photos (${todayTimestampPhotos.length})`}
+            🖼️ {lang === 'th' ? `คลังภาพเช็คอิน (${todayTimestampPhotos.length}) & Sheet` : `Check-In Photos (${todayTimestampPhotos.length})`}
           </button>
           <button
             type="button"
@@ -612,67 +649,37 @@ export const StaffView: React.FC<StaffViewProps> = ({
         onShowAlert={onShowAlert}
       />
 
-      {/* Urgent Staff Leave & Live On-Duty Alert Strip */}
-      {(todayCoverage.leavesForDate.length > 0 || todayCoverage.alertsTh.length > 0) && (
-        <section className="rounded-[24px] border-2 border-[#EE9CAF] bg-gradient-to-r from-[#FFF1F4] to-[#FFF9EE] p-4 pastel-shadow space-y-2">
+      {/* Live Barnhem Nanny 2027 On-Duty & Leave Alert Strip */}
+      {(nannyLiveSummary.pendingLeaveCount > 0 || nannyLiveSummary.todayLeaveCount > 0) && (
+        <section className="rounded-[24px] border-2 border-[#EE9CAF] bg-gradient-to-r from-[#FFF1F4] to-[#FFF9EE] p-4 pastel-shadow">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-sm font-extrabold text-[#8B1D36]">
-              🚨 {lang === 'th' ? 'แจ้งเตือนพี่เลี้ยงลางาน & เวรเข้างานตอนนี้' : 'Active Staff Leave & Duty Coverage Alert'}
+              🗓️{' '}
+              {lang === 'th'
+                ? `Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} · ลาวันนี้ ${nannyLiveSummary.todayLeaveCount} คน · รออนุมัติ ${nannyLiveSummary.pendingLeaveCount} รายการ`
+                : `Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} · ${nannyLiveSummary.todayLeaveCount} on leave today · ${nannyLiveSummary.pendingLeaveCount} pending`}
               <span className="ml-2 text-xs font-bold text-[#2B4B48]">
-                · 🕒 เข้าเวรเวลา {formatMinutesToHHMM(nowMinutes)} น.:{' '}
-                {todayCoverage.onDutyNowNames.length > 0
-                  ? todayCoverage.onDutyNowNames.join(', ')
-                  : 'ยังไม่มีผู้เข้าเวร!'}
+                · 🕒 เข้าเวรเวลา {nannyLiveSummary.effectiveHHMM} น.:{' '}
+                {nannyLiveSummary.onDutyNamesTh.length > 0
+                  ? nannyLiveSummary.onDutyNamesTh.join(', ')
+                  : lang === 'th'
+                  ? 'ไม่มีผู้เข้าเวรในเวลานี้'
+                  : 'None'}
               </span>
             </div>
             <button
               type="button"
               onClick={() => {
                 document
-                  .getElementById('staff-leave-section')
+                  .getElementById('barnhem-nanny-2027-section')
                   ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
               className="rounded-xl bg-[#9E1C36] hover:bg-[#7D1429] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
             >
-              จัดการลา / ดูเรดาร์เวลา ↓
+              {lang === 'th'
+                ? `เปิดตารางงาน Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} ↓`
+                : `Open Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} ↓`}
             </button>
-          </div>
-          {todayCoverage.alertsTh.map((a, idx) => (
-            <div
-              key={idx}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                a.severity === 'critical'
-                  ? 'bg-[#FFE2E8] border border-[#E58AA0] text-[#8B1D36]'
-                  : 'bg-[#FFF5BA] border border-[#E8C84A] text-[#5A4208]'
-              }`}
-            >
-              {a.text}
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            {todayCoverage.leavesForDate.map((l) => (
-              <div
-                key={l.id}
-                className="rounded-xl border border-[#F3C5CE] bg-white px-3 py-1.5 text-xs flex flex-wrap items-center gap-2"
-              >
-                <span className="font-extrabold text-[#3D322C]">
-                  {formatLeaveKindTh(l.kind)} · {l.staffName}
-                </span>
-                <span className="text-[#6E5C52]">{formatLeaveSpanTh(l)}</span>
-                <span className="font-bold text-[#1A5E52]">
-                  → แทน: {l.substituteName || 'ยังไม่ระบุคนแทน'}
-                </span>
-                {!l.acknowledgedBy && (
-                  <button
-                    type="button"
-                    onClick={() => onAcknowledgeLeave(l.id, loggedInStaff.nickname)}
-                    className="rounded-lg bg-[#D4F0F0] hover:bg-[#BBE5E1] px-2 py-0.5 text-[11px] font-bold text-[#144740] cursor-pointer"
-                  >
-                    ✓ รับทราบ
-                  </button>
-                )}
-              </div>
-            ))}
           </div>
         </section>
       )}
@@ -2215,31 +2222,22 @@ export const StaffView: React.FC<StaffViewProps> = ({
         />
       </section>
 
-      {/* Staff Sudden Leave & Substitute Planner */}
-      <StaffLeavePanel
-        actorName={loggedInStaff.nickname}
-        defaultStaffName={loggedInStaff.nickname}
-        members={members}
-        staffLeaves={staffLeaves}
-        now={now}
+      {/* Barnhem Nanny (New Schedule, Time Clock, Night Watch & Leave System) */}
+      <BarnhemNanny2027View
+        embedded
         lang={lang}
-        isPublicHolidayToday={state.settings.isPublicHolidayToday}
-        onSubmitLeave={onSubmitStaffLeave}
-        onUpdateLeaveSubstitute={onUpdateLeaveSubstitute}
-        onAcknowledgeLeave={onAcknowledgeLeave}
-        onCancelLeave={onCancelLeave}
+        now={now}
+        cloudUser={cloudUser}
+        onToggleLang={() => {}}
         onShowAlert={onShowAlert}
+        onBackHome={() => {}}
+        orgName={orgName}
+        returnHomePhotos={state.returnHomePhotos ?? []}
+        returnHomeDriveUrl={state.settings.returnHomeDriveUrl}
+        syncWebhookUrl={state.settings.syncWebhookUrl}
+        onSaveReturnHomePhoto={onSaveReturnHomePhoto}
+        onDeleteReturnHomePhoto={onDeleteReturnHomePhoto}
       />
-
-      {/* Staff Working Hours, Night Watch & Driving Roster */}
-      <section className="rounded-[28px] border-2 border-[#C4DCF0] bg-[#FFFDF9] p-5 pastel-shadow">
-        <StaffRosterPanel
-          now={now}
-          lang={lang}
-          isPublicHolidayToday={state.settings.isPublicHolidayToday}
-          staffLeaves={staffLeaves}
-        />
-      </section>
 
       {/* Announcements, Secret Polls, Outing Trips & Confidential Backchannel Inbox */}
       <CareCommunityPanel
@@ -2318,7 +2316,12 @@ export const StaffView: React.FC<StaffViewProps> = ({
         returnHomeDriveUrl={state.settings.returnHomeDriveUrl}
         syncWebhookUrl={state.settings.syncWebhookUrl}
         staffCreatorUnlocked={true}
-        initialTab="gallery"
+        initialTab={timestampCameraTab}
+        staffSubject={{
+          id: loggedInStaff.id,
+          nickname: loggedInStaff.nickname,
+          emoji: loggedInStaff.emoji,
+        }}
         onSavePhoto={(photo) => onSaveReturnHomePhoto?.(photo)}
         onDeletePhoto={onDeleteReturnHomePhoto}
         onClose={() => setTimestampGalleryOpen(false)}

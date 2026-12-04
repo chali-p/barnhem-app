@@ -22,7 +22,6 @@ import {
   ModalAlertPayload,
   OutfitMode,
   OutingTrip,
-  PetCompanionConfig,
   PrivateCareMessage,
   ReturnHomePhoto,
   SecretPoll,
@@ -67,19 +66,8 @@ import {
   formatStarCount,
   getEffectiveTeamStarConfig,
   getKidStarBreakdown,
-  toggleKidTeamTask,
 } from '../utils/teamStars';
 import { getStaffScheduleForDate } from '../data/staffSchedule';
-import {
-  computeLivePetStats,
-  createAdoptedPet,
-  getNextFedPetState,
-  getPetFeedStarStatus,
-  getPetSpeciesInfo,
-  PET_DAILY_FEED_STAR_CAP,
-  PET_FEED_STAR_REWARD,
-  PET_SPECIES_CATALOG,
-} from '../utils/petCare';
 import {
   applyWeekendHolidayLatePenaltyToMember,
   canKidUseCommand,
@@ -99,6 +87,7 @@ import {
   minsToHHMM,
   resolveSaturdayLatePenaltyFromPolls,
 } from '../utils/expressKiosk';
+import { SHORTCUT_ENTRIES, ShortcutTargetMode } from '../data/shortcutEntries';
 import { evaluateKidStepReminders } from '../utils/stepReminders';
 import { PinPadModal } from './CenteredAlertModal';
 import { CustomOutfitStudio } from './CustomOutfitStudio';
@@ -107,10 +96,10 @@ import { HolidayCheckInNoticeCard } from './HolidayCheckInNoticeCard';
 import { HouseRulesGuideView } from './HouseRulesGuideView';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
 import { PenaltyNoticeModal } from './PenaltyNoticeModal';
-import { PetCanvasSvg } from './PetCanvasSvg';
-import { PetTamagotchiModal } from './PetTamagotchiModal';
 import { PiggyBankModals } from './PiggyBankModals';
+import { GoldenPiggySvg, PinkPiggySvg } from './PiggyBankSvg';
 import { StaffRosterPanel } from './StaffRosterPanel';
+import { TimestampCameraModal } from './TimestampCameraModal';
 
 interface KidHubViewProps {
   kid: Member;
@@ -138,10 +127,13 @@ interface KidHubViewProps {
   activeFestivalOverride?: FestivalId | 'auto' | 'none';
   lang: Language;
   openedFromManager?: boolean;
+  enableSelfieCheckIn0008?: boolean;
+  syncWebhookUrl?: string;
   linkedKidSession?: LinkedKidSession | null;
   cloudUserEmail?: string | null;
   onSignOutLinkedKid?: () => void;
   onBack: () => void;
+  onNavigateShortcutMode?: (targetMode: Exclude<ShortcutTargetMode, 'timestamp_camera'>) => void;
   onUpdateKid: (kidId: string, updater: (prev: Member) => Member, eventLabel: string) => void;
   onRecordRulePenalty?: (
     kidId: string,
@@ -153,6 +145,7 @@ interface KidHubViewProps {
   onAddSickReport: (report: SickReport) => void;
   onAddSnackBill: (bill: SnackBill) => void;
   onSaveReturnHomePhoto: (photo: ReturnHomePhoto) => void;
+  onDeleteReturnHomePhoto?: (photoId: string) => void;
   onCastSecretVote: (pollId: string, optionId: string, kidId: string) => void;
   onToggleTripRsvp: (tripId: string, kidId: string) => void;
   onSendPrivateMessage: (msg: PrivateCareMessage) => void;
@@ -190,7 +183,6 @@ type ActiveSubModal =
   | 'friend_visit_modal'
   | 'staff_roster'
   | 'kid_duties_modal'
-  | 'pet_modal'
   | 'profile_modal';
 
 export const KidHubView: React.FC<KidHubViewProps> = ({
@@ -219,15 +211,19 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   activeFestivalOverride = 'auto',
   lang,
   openedFromManager,
+  enableSelfieCheckIn0008 = false,
+  syncWebhookUrl,
   linkedKidSession = null,
   cloudUserEmail = null,
   onSignOutLinkedKid,
   onBack,
+  onNavigateShortcutMode,
   onUpdateKid,
   onRecordRulePenalty,
   onAddSickReport,
   onAddSnackBill,
   onSaveReturnHomePhoto,
+  onDeleteReturnHomePhoto,
   onCastSecretVote,
   onToggleTripRsvp,
   onSendPrivateMessage,
@@ -240,6 +236,9 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   onRespondFriendVisit,
   onShowAlert,
 }) => {
+  const [timestampModalMode, setTimestampModalMode] = useState<null | 'profile' | 'shortcut_0008'>(
+    null
+  );
   const [subModal, setSubModal] = useState<ActiveSubModal>(null);
   const [piggyModal, setPiggyModal] = useState<'pink' | 'gold' | null>(null);
   const [shopFilter, setShopFilter] = useState<'all' | 'snack' | 'wardrobe' | 'festival' | 'scene' | 'history'>('all');
@@ -255,8 +254,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   const [mySpaceForm, setMySpaceForm] = useState(kid.mySpace);
   const [linkedEmailForm, setLinkedEmailForm] = useState(kid.linkedEmail ?? '');
   const [emailLoginBusy, setEmailLoginBusy] = useState(false);
-  const [petHeroToast, setPetHeroToast] = useState<string | null>(null);
-  const [teamLogTab, setTeamLogTab] = useState<'tasks' | 'mentor' | 'snapshots'>('tasks');
   const [pinRequestAction, setPinRequestAction] = useState<
     null | { type: 'boss_stage' | 'g2_evening_phone' | 'computer_homework' }
   >(null);
@@ -275,7 +272,8 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
 
   useEffect(() => {
     setLinkedEmailForm(kid.linkedEmail ?? '');
-  }, [kid.id, kid.linkedEmail]);
+    setMySpaceForm(kid.mySpace);
+  }, [kid.id, kid.linkedEmail, kid.mySpace]);
 
   // Health profile editor state
   const [healthForm, setHealthForm] = useState<HealthProfile>(
@@ -546,8 +544,9 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
 
   const shownOverdueKeyRef = useRef<string>('');
 
-  // Reminder stays quietly on top header badge (no auto-popup modal); only opens when clicked
+  // Reset transient modals when kid changes
   useEffect(() => {
+    setTimestampModalMode(null);
     setStepPopupOpen(false);
     setPenaltyNoticePopup(null);
   }, [kid.id]);
@@ -1934,7 +1933,18 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
 
   // --- STAR TO COIN EXCHANGE ---
   const handleExchangeStarsToCoins = () => {
-    if (!coinsEnabled) return;
+    if (!coinsEnabled) {
+      onShowAlert({
+        icon: '🪙',
+        title: lang === 'th' ? 'ระบบแลกเหรียญยังไม่เปิดใช้งาน' : 'Star-to-Coin Exchange Disabled',
+        message:
+          lang === 'th'
+            ? 'ขณะนี้สามารถเปิดดูยอดเงินในกระปุกหมูชมพูและกระปุกหมูทองได้ตามปกติ หากต้องการแลกดาวเป็นเหรียญ ให้ผู้สร้างเปิดใช้งานระบบเหรียญในโหมดผู้สร้างก่อนนะคะ'
+            : 'You can inspect your Pink & Golden piggy banks anytime. Ask the Creator to enable star-to-coin conversion if needed.',
+        tone: 'yellow',
+      });
+      return;
+    }
     if (!isKidSignedInWithEmail) {
       onShowAlert({
         icon: '🔒⭐',
@@ -2370,36 +2380,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
     };
   })();
 
-  const handleSavePetWithStars = (
-    nextPet: PetCompanionConfig,
-    actionLabel: string,
-    bonusStars?: number,
-    starReason?: string
-  ) => {
-    const earned = bonusStars && bonusStars > 0 ? bonusStars : 0;
-    onUpdateKid(
-      kid.id,
-      (prev) => ({
-        ...prev,
-        pet: nextPet,
-        stars: earned > 0 ? Math.max(0, prev.stars + earned) : prev.stars,
-        starHistory:
-          earned > 0
-            ? [
-                {
-                  id: `tx_pet_feed_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                  timestamp: now.toISOString(),
-                  reason: starReason || `🐾 ให้อาหารสัตว์เลี้ยง (+${earned} ⭐)`,
-                  amount: earned,
-                },
-                ...prev.starHistory,
-              ].slice(0, 60)
-            : prev.starHistory,
-      }),
-      actionLabel
-    );
-  };
-
   const handleCopyText = async (text: string): Promise<boolean> => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -2464,105 +2444,104 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap text-xs sm:text-sm font-semibold text-[#6E5C52]">
-          <span className="hidden sm:inline">{groupLabel}</span>
+          <span>{groupLabel}</span>
           <span className="text-xs font-bold tabular-nums text-[#7B695F] bg-white/90 border border-[#EBD8C3] rounded-xl px-2.5 py-1">
             🕒 {formatDigitalClock(now)}
           </span>
         </div>
       </div>
 
-      {now.getDay() === 5 && <FridayBalloonBanner lang={lang} variant="kid" />}
-
-      {/* 2-SECTION LAYOUT: LEFT = Profile + Tamagotchi + 3 Pet Buttons | RIGHT = 4 Main Vertical Action Buttons */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-      {/* LEFT SECTION: PROFILE + TAMAGOTCHI + 3 PET BUTTONS */}
-      <div className="md:col-span-6 rounded-[24px] sm:rounded-[32px] border-2 border-[#F2C6D0] bg-gradient-to-br from-[#FFFDF9] via-[#FFF9FA] to-[#F7FCFB] p-3.5 sm:p-5 pastel-shadow flex flex-col justify-between gap-3.5">
-        {/* Compact Kid Identity, Star Wallet & Google Sign-In Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#F3E6DE]">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="h-9 w-9 sm:h-10 sm:w-10 rounded-2xl bg-white border border-[#EBD8C3] flex items-center justify-center text-xl shrink-0 shadow-2xs">
-              {kid.emoji}
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-base sm:text-lg font-extrabold text-[#3D322C] truncate">
-                  {lang === 'th' ? `น้อง${kid.nickname}` : kid.nickname}
+      {/* =================================================================== */}
+      {/* UNIFIED KID VIEW: โปรไฟล์น้อง + กระปุกหมู/สแกน + หัวข้อ 0001 - 0009  */}
+      {/* =================================================================== */}
+      <div className="space-y-5">
+        {/* Card 1: ข้อมูลน้อง & จำนวนดาวสะสม */}
+          <section className="rounded-[24px] sm:rounded-[32px] border-2 border-[#F2C6D0] bg-gradient-to-br from-[#FFFDF9] via-[#FFF8FA] to-[#FFFDF9] p-4 sm:p-6 pastel-shadow space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <span className="h-14 w-14 sm:h-16 sm:w-16 rounded-2xl bg-white border-2 border-[#F2C6D0] flex items-center justify-center text-3xl sm:text-4xl shrink-0 shadow-2xs">
+                  {kid.emoji}
                 </span>
-                {activeProfileGift && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onShowAlert({
-                        icon: activeProfileGift.emoji,
-                        title: `${activeProfileGift.title}${
-                          activeProfileGift.amountThb && activeProfileGift.amountThb > 0
-                            ? ` (+${activeProfileGift.amountThb.toLocaleString()} ฿)`
-                            : ''
-                        }`,
-                        message: `${lang === 'th' ? 'จาก' : 'From'}: ${activeProfileGift.senderName}\n${
-                          activeProfileGift.message ||
-                          (lang === 'th'
-                            ? 'ขอให้น้องมีความสุขมากๆ นะคะ! (แสดงบนโปรไฟล์วันนี้ 1 วัน)'
-                            : 'Wishing you a wonderful day!')
-                        }`,
-                        tone: 'yellow',
-                      })
-                    }
-                    className="rounded-full bg-[#FFF5BA] border border-[#F0D568] px-2 py-0.5 text-[11px] font-extrabold text-[#5A4614] cursor-pointer"
-                  >
-                    {activeProfileGift.emoji} {lang === 'th' ? 'ของขวัญวันนี้' : 'Gift'}
-                  </button>
-                )}
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-xl sm:text-2xl font-extrabold text-[#3D322C] truncate">
+                      {lang === 'th' ? `น้อง${kid.nickname}` : kid.nickname}
+                    </h2>
+                    {activeProfileGift && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onShowAlert({
+                            icon: activeProfileGift.emoji,
+                            title: `${activeProfileGift.title}${
+                              activeProfileGift.amountThb && activeProfileGift.amountThb > 0
+                                ? ` (+${activeProfileGift.amountThb.toLocaleString()} ฿)`
+                                : ''
+                            }`,
+                            message: `${lang === 'th' ? 'จาก' : 'From'}: ${activeProfileGift.senderName}\n${
+                              activeProfileGift.message ||
+                              (lang === 'th'
+                                ? 'ขอให้น้องมีความสุขมากๆ นะคะ!'
+                                : 'Wishing you a wonderful day!')
+                            }`,
+                            tone: 'yellow',
+                          })
+                        }
+                        className="rounded-full bg-[#FFF5BA] border border-[#F0D568] px-2.5 py-0.5 text-xs font-extrabold text-[#5A4614] cursor-pointer"
+                      >
+                        {activeProfileGift.emoji} {lang === 'th' ? 'ของขวัญวันนี้' : 'Gift'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#6E5C52] truncate">
+                    {kid.fullName} · ID: {kid.id.toUpperCase()} · {groupLabel}
+                  </div>
+                  <div className="text-xs font-bold text-[#9E4F16] tabular-nums">
+                    🔥 {lang === 'th' ? `มาเช้าต่อเนื่อง ${streakCount} วันติด` : `Morning streak: ${streakCount} day(s)`}
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px] font-semibold text-[#7B695F] truncate">{groupLabel}</div>
-              <div className="text-[11px] font-bold text-[#6B4800] tabular-nums mt-0.5">
-                {lang === 'th'
-                  ? `รวม ${formatStarCount(starBreakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)} ดวง)`
-                  : `Total ${formatStarCount(starBreakdown.totalStars)} ⭐ (Tasks ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(starBreakdown.mentorBonusTotal)})`}
+
+              {/* Prominent Total Stars Box inside Kid Profile */}
+              <div className="rounded-2xl border-2 border-[#E7C958] bg-[#FFF8D6] px-4 py-3 flex flex-col sm:items-end gap-1 min-w-[200px]">
+                <div className="text-[11px] font-bold text-[#7A5411]">
+                  {lang === 'th' ? 'จำนวนดาวสะสมทั้งหมด' : 'Total Earned Stars'}
+                </div>
+                <div className="text-2xl sm:text-3xl font-extrabold text-[#4A380D] tabular-nums leading-none">
+                  ⭐ {formatStarCount(kid.stars)}{' '}
+                  <span className="text-sm font-bold">{lang === 'th' ? 'ดวง' : 'Stars'}</span>
+                </div>
+                <div className="text-[11px] font-bold text-[#6B4800] tabular-nums">
+                  {lang === 'th'
+                    ? `หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + พิเศษพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)}`
+                    : `Tasks ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor ${formatStarCount(starBreakdown.mentorBonusTotal)}`}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setSubModal('star_history')}
-              className="min-h-[36px] rounded-xl bg-[#FFF5BA] hover:bg-[#FCEB8E] border border-[#E7C958] px-3 py-1 text-xs sm:text-sm font-extrabold text-[#4A380D] tabular-nums cursor-pointer flex items-center gap-1"
-            >
-              <span>⭐</span>
-              <span>{formatStarCount(kid.stars)}</span>
-              {!isKidSignedInWithEmail && (
-                <span className="text-[10px] font-bold text-[#8A5A00]">
-                  {lang === 'th' ? '(ซิงค์อีเมล)' : '(Sync)'}
-                </span>
-              )}
-            </button>
-
-            {coinsEnabled && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setPiggyModal('pink')}
-                  className="min-h-[36px] rounded-xl bg-[#FFE8EF] hover:bg-[#FFD8E4] border border-[#F3B7C0] px-2.5 py-1 text-xs font-extrabold text-[#7B2E3B] tabular-nums cursor-pointer"
-                >
-                  🐷 {liveAllowance.coins.toLocaleString()} ฿
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPiggyModal('gold')}
-                  className="min-h-[36px] rounded-xl bg-[#FFF7D6] hover:bg-[#FCEFA8] border border-[#E7C958] px-2.5 py-1 text-xs font-extrabold text-[#6B4800] tabular-nums cursor-pointer"
-                >
-                  🪙 {goldenPoolBalance.toLocaleString()}
-                </button>
-              </>
-            )}
-
-            {!isKidSignedInWithEmail && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F3E6DE]">
               <button
                 type="button"
-                disabled={emailLoginBusy}
-                onClick={async () => {
-                  if (kid.linkedEmail) {
+                onClick={() => setSubModal('star_history')}
+                className="min-h-[42px] rounded-xl bg-[#FFF5BA] hover:bg-[#FCEB8E] border border-[#E7C958] px-3.5 py-2 text-xs font-extrabold text-[#4A380D] cursor-pointer"
+              >
+                📜 {lang === 'th' ? 'ดูประวัติสะสมดาว' : 'Star History'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShopFilter('all');
+                  setSubModal('shop_modal');
+                }}
+                className="min-h-[42px] rounded-xl bg-[#EAF8F7] hover:bg-[#D5F2EF] border border-[#8FD4C6] px-3.5 py-2 text-xs font-extrabold text-[#114A42] cursor-pointer"
+              >
+                🏪 {lang === 'th' ? 'ร้านมินิมาร์ท (แลกดาว)' : 'Minimart & Rewards'}
+              </button>
+              {!isKidSignedInWithEmail && kid.linkedEmail && (
+                <button
+                  type="button"
+                  disabled={emailLoginBusy}
+                  onClick={async () => {
                     setEmailLoginBusy(true);
                     try {
                       await signInWithGoogleCloud();
@@ -2576,665 +2555,168 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     } finally {
                       setEmailLoginBusy(false);
                     }
-                  } else {
-                    setMySpaceForm(kid.mySpace);
-                    setLinkedEmailForm(kid.linkedEmail ?? '');
-                    setSubModal('profile_modal');
-                  }
-                }}
-                className="min-h-[36px] rounded-xl bg-[#E8FAF6] hover:bg-[#D5F5ED] border border-[#8FD4C6] px-2.5 py-1 text-[11px] font-extrabold text-[#114A42] cursor-pointer whitespace-nowrap disabled:opacity-60"
-              >
-                {emailLoginBusy
-                  ? '⏳...'
-                  : kid.linkedEmail
-                  ? lang === 'th'
-                    ? '📧 ล็อกอินอีเมล'
-                    : '📧 Sign In Email'
-                  : lang === 'th'
-                  ? '📧 ผูกอีเมล'
-                  : '📧 Sync Email'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Tamagotchi Virtual Pet Stage */}
-        {(() => {
-          if (!kid.pet) {
-            return (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm sm:text-base font-extrabold text-[#6B3242]">
-                      🐾{' '}
-                      {lang === 'th'
-                        ? 'เลือกเลี้ยงสัตว์ทามาก๊อตจิ (10 สายพันธุ์ · ฟรี!)'
-                        : 'Pick Your Tamagotchi Companion (10 Species · Free!)'}
-                    </div>
-                    <div className="text-xs text-[#7B695F]">
-                      {lang === 'th'
-                        ? `เข้ามาให้อาหารทุกวันรับ +${PET_FEED_STAR_REWARD} ⭐/มื้อ (สูงสุด ${PET_DAILY_FEED_STAR_CAP} มื้อ/วัน = +${PET_FEED_STAR_REWARD * PET_DAILY_FEED_STAR_CAP} ⭐)`
-                        : `Feed daily to earn +${PET_FEED_STAR_REWARD} ⭐/meal (up to ${PET_DAILY_FEED_STAR_CAP}/day)`}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubModal('pet_modal')}
-                    className="rounded-xl bg-white hover:bg-[#FFF5F7] border border-[#F2C6D0] px-3 py-1.5 text-xs font-bold text-[#7B2E3B] cursor-pointer"
-                  >
-                    ✏️ {lang === 'th' ? 'ตั้งชื่อ & เลือกสีขนเอง' : 'Customize First'}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  {PET_SPECIES_CATALOG.map((sp) => (
-                    <button
-                      key={sp.id}
-                      type="button"
-                      onClick={() => {
-                        const adopted = createAdoptedPet(sp.id, now);
-                        handleSavePetWithStars(
-                          adopted,
-                          `Adopt Tamagotchi: ${sp.nameTh} (${adopted.name})`
-                        );
-                        setPetHeroToast(
-                          lang === 'th'
-                            ? `${sp.soundTh} รับเลี้ยง "${adopted.name}" (${sp.nameTh}) แล้ว! กดให้อาหารเพื่อรับ +${PET_FEED_STAR_REWARD} ⭐ เลย`
-                            : `Adopted ${adopted.name} (${sp.nameEn})!`
-                        );
-                      }}
-                      className="min-h-[52px] rounded-2xl border-2 px-3 py-2 text-left flex items-center gap-2 cursor-pointer transition-transform active:scale-[0.98] hover:shadow-xs"
-                      style={{
-                        backgroundColor: sp.badgeBg,
-                        borderColor: sp.borderColor,
-                        color: sp.badgeText,
-                      }}
-                    >
-                      <span className="text-2xl shrink-0">{sp.emoji}</span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-extrabold truncate">
-                          {lang === 'th' ? sp.nameTh : sp.nameEn}
-                        </div>
-                        <div className="text-[10px] opacity-80 truncate">
-                          {lang === 'th' ? 'แตะรับเลี้ยง' : 'Tap adopt'}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          }
-
-          const pet = kid.pet;
-          const speciesInfo = getPetSpeciesInfo(pet.species);
-          const livePet = computeLivePetStats(pet, now);
-          const feedStars = getPetFeedStarStatus(pet, todayKey);
-          const moodSpeech =
-            petHeroToast ??
-            (livePet.mood === 'hungry'
-              ? lang === 'th'
-                ? `${pet.name} หิวจังเลย~ ป้อนข้าวรับ +${PET_FEED_STAR_REWARD} ⭐ นะ!`
-                : `${pet.name} is hungry! Feed for +${PET_FEED_STAR_REWARD} ⭐!`
-              : livePet.mood === 'lonely'
-              ? lang === 'th'
-                ? `${pet.name} อยากเล่นด้วย~ กดเล่นกันหน่อยสิ 💕`
-                : `${pet.name} wants to play!`
-              : feedStars.canEarnStars
-              ? lang === 'th'
-                ? `${speciesInfo.soundTh} ให้อาหารวันนี้ได้อีก ${feedStars.remainingToday} มื้อ (มื้อละ +${PET_FEED_STAR_REWARD} ⭐)`
-                : `Feed today to earn +${PET_FEED_STAR_REWARD} ⭐ (${feedStars.remainingToday} left)!`
-              : lang === 'th'
-              ? `${pet.name} อิ่มแปล้ & มีความสุขสุดๆ เลยวันนี้ 💖`
-              : `${pet.name} is full & happy today! 💖`);
-
-          return (
-            <div className="flex flex-col gap-3 flex-1 justify-between">
-              <div className="flex flex-col sm:flex-row items-stretch gap-3">
-                {/* LCD Tamagotchi Pod */}
-                <div className="rounded-[22px] border-2 border-[#F2C6D0] bg-white px-3.5 py-3 flex sm:flex-col items-center justify-between sm:justify-center gap-2.5 sm:w-40 shrink-0 shadow-2xs">
-                  <PetCanvasSvg
-                    pet={pet}
-                    mood={livePet.mood}
-                    sizeClass="w-20 h-20 sm:w-24 sm:h-24 shrink-0"
-                  />
-                  <div className="flex-1 sm:flex-none text-left sm:text-center space-y-1 min-w-0">
-                    <div className="flex sm:justify-center items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-extrabold text-[#3D322C] truncate">
-                        {pet.name}
-                      </span>
-                      <span className="rounded-full bg-[#FFF0F4] border border-[#F3B7C0] px-2 py-0.5 text-[10px] font-extrabold text-[#7B2E3B]">
-                        Lv.{livePet.level}
-                      </span>
-                    </div>
-                    <div className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold border"
-                      style={{
-                        backgroundColor: speciesInfo.badgeBg,
-                        color: speciesInfo.badgeText,
-                        borderColor: speciesInfo.borderColor,
-                      }}
-                    >
-                      <span>{speciesInfo.emoji}</span>
-                      <span>{lang === 'th' ? speciesInfo.nameTh : speciesInfo.nameEn}</span>
-                    </div>
-                    <div className="text-[11px] font-bold text-[#8C5262] tabular-nums">
-                      ❤️ {livePet.affection}/{livePet.nextLevelAffection}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Speech + Fullness/Happiness Bars */}
-                <div className="flex-1 flex flex-col justify-center gap-2.5 min-w-0">
-                  <div className="rounded-2xl bg-[#FFF8CC] border border-[#F5DE93] px-3 py-2 text-xs font-bold text-[#5A4614] leading-snug">
-                    💬 “{moodSpeech}”
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 text-xs">
-                    <div className="rounded-xl bg-white/90 border border-[#EAE0D8] px-3 py-2 space-y-1">
-                      <div className="flex justify-between font-bold">
-                        <span>🥣 {lang === 'th' ? 'ความอิ่ม' : 'Full'}</span>
-                        <span className="tabular-nums">{livePet.hunger}%</span>
-                      </div>
-                      <div className="h-2 rounded-full bg-[#F3E9DF] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#6CCBC0] transition-all"
-                          style={{ width: `${livePet.hunger}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl bg-white/90 border border-[#EAE0D8] px-3 py-2 space-y-1">
-                      <div className="flex justify-between font-bold">
-                        <span>💖 {lang === 'th' ? 'ความสุข' : 'Happy'}</span>
-                        <span className="tabular-nums">{livePet.happiness}%</span>
-                      </div>
-                      <div className="h-2 rounded-full bg-[#F3E9DF] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#F28B9C] transition-all"
-                          style={{ width: `${livePet.happiness}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3 Quick Pet Care Buttons in Left Section */}
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const treatName = lang === 'th' ? speciesInfo.treatTh : speciesInfo.treatEn;
-                    const { nextPet, earnedStars, remainingAfter } = getNextFedPetState(
-                      pet,
-                      25,
-                      15,
-                      6,
-                      now,
-                      todayKey
-                    );
-                    handleSavePetWithStars(
-                      nextPet,
-                      `Quick Feed Pet (${treatName})`,
-                      earnedStars,
-                      earnedStars > 0
-                        ? `🐾 ให้อาหาร ${pet.name} (${treatName}) (+${earnedStars} ⭐)`
-                        : undefined
-                    );
-                    setPetHeroToast(
-                      lang === 'th'
-                        ? earnedStars > 0
-                          ? `${speciesInfo.soundTh} ป้อน${treatName}ให้ ${pet.name} แล้ว! รับ +${earnedStars} ⭐ (เหลือรับดาวได้อีก ${remainingAfter} มื้อวันนี้)`
-                          : `${speciesInfo.soundTh} ${pet.name} กิน${treatName} อร่อยจัง! (+6 ❤️ · วันนี้รับดาวครบ 3 มื้อแล้ว)`
-                        : earnedStars > 0
-                        ? `Fed ${pet.name}! +${earnedStars} ⭐ (${remainingAfter} left today)`
-                        : `Fed ${pet.name}!`
-                    );
                   }}
-                  className="min-h-[46px] rounded-2xl border-2 border-[#6CCBC0] bg-[#DCF7F2] hover:bg-[#C9F0E9] px-2 py-2 text-[11px] sm:text-xs font-extrabold text-[#114A42] cursor-pointer flex items-center justify-center gap-1 active:scale-[0.98]"
+                  className="min-h-[42px] rounded-xl bg-white hover:bg-[#F5FBFA] border border-[#8FD4C6] px-3.5 py-2 text-xs font-extrabold text-[#114A42] cursor-pointer disabled:opacity-60"
                 >
-                  <span className="shrink-0">{speciesInfo.treatEmoji}</span>
-                  <span className="truncate">
-                    {feedStars.canEarnStars
-                      ? lang === 'th'
-                        ? `ให้อาหาร (+${PET_FEED_STAR_REWARD}⭐)`
-                        : `Feed (+${PET_FEED_STAR_REWARD}⭐)`
-                      : lang === 'th'
-                      ? `ให้อาหาร (${feedStars.usedToday}/3 ✓)`
-                      : `Feed (${feedStars.usedToday}/3)`}
-                  </span>
+                  {emailLoginBusy
+                    ? '⏳...'
+                    : lang === 'th'
+                    ? '📧 ล็อกอินอีเมลเพื่อใช้ดาว'
+                    : '📧 Sign In Email'}
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextPet: PetCompanionConfig = {
-                      ...pet,
-                      hunger: livePet.hunger,
-                      happiness: Math.min(100, livePet.happiness + 18),
-                      affection: livePet.affection + 5,
-                      lastPlayedAt: now.toISOString(),
-                    };
-                    handleSavePetWithStars(nextPet, `Quick Play Pet (${pet.name})`);
-                    setPetHeroToast(
-                      lang === 'th'
-                        ? `${speciesInfo.soundTh} เล่นกับ ${pet.name} สนุกสุดๆ (+18% สุข · +5 ❤️)`
-                        : `Played with ${pet.name}! (+18% Happy)`
-                    );
-                  }}
-                  className="min-h-[46px] rounded-2xl border-2 border-[#F3B7C0] bg-[#FFF0F4] hover:bg-[#FFE3EB] px-2 py-2 text-[11px] sm:text-xs font-extrabold text-[#7B2E3B] cursor-pointer flex items-center justify-center gap-1 active:scale-[0.98]"
-                >
-                  <span className="shrink-0">🎾</span>
-                  <span className="truncate">{lang === 'th' ? 'เล่นกับน้อง' : 'Play'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSubModal('pet_modal')}
-                  className="min-h-[46px] rounded-2xl border-2 border-[#C8B7EB] bg-[#EFE8FC] hover:bg-[#E4DAF9] px-2 py-2 text-[11px] sm:text-xs font-extrabold text-[#3E2B63] cursor-pointer flex items-center justify-center gap-1 active:scale-[0.98]"
-                >
-                  <span className="shrink-0">🐾</span>
-                  <span className="truncate">
-                    {lang === 'th' ? '10 สายพันธุ์' : '10 Breeds'}
-                  </span>
-                </button>
-              </div>
+              )}
             </div>
-          );
-        })()}
-      </div>
+          </section>
 
-      {/* RIGHT SECTION: 4 MAIN ACTION BUTTONS VERTICAL (ไปโรงเรียน · กลับบ้าน · ทำการบ้าน · รวมปุ่มทั้งหมด) */}
-      <div className="md:col-span-6 grid grid-cols-1 gap-2.5 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => setSubModal('shift_morning')}
-            className="min-h-[66px] sm:min-h-[74px] rounded-2xl border-2 border-[#F0D98D] bg-[#FFFBEA] hover:bg-[#FFF5CC] px-3.5 sm:px-4 py-2.5 sm:py-3 text-left flex items-center justify-between gap-3 transition-colors active:scale-[0.99] cursor-pointer shadow-xs"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-white border border-[#F3E4AF] flex items-center justify-center text-xl sm:text-2xl shrink-0">
-                🚌
-              </span>
-              <div className="min-w-0">
-                <div className="text-sm sm:text-base font-extrabold text-[#4D3B10] leading-tight truncate">
-                  {lang === 'th' ? 'ไปโรงเรียน' : 'Go to School'}
-                </div>
-                <p className="text-[11px] font-medium text-[#7A6428] mt-0.5 truncate">
-                  {kid.group === 1
-                    ? lang === 'th'
-                      ? 'เช็คสุขภาพ · ข้าวเช้า & รถตู้'
-                      : 'Health check · Breakfast & van'
-                    : kid.group === 2
-                    ? lang === 'th'
-                      ? 'เช็คสุขภาพ · มือถือ & ออกเดินทาง'
-                      : 'Health check · Phone & depart'
-                    : lang === 'th'
-                    ? 'เช็คสุขภาพ · ไปเรียน / ฝึกงาน'
-                    : 'Health check · School / intern'}
-                </p>
-              </div>
-            </div>
-            {kid.daily.vanOrMorningChecked && (
-              <span className="text-sm font-extrabold text-[#2F685E] shrink-0">✓</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubModal('shift_afternoon')}
-            className="min-h-[66px] sm:min-h-[74px] rounded-2xl border-2 border-[#A5DFD4] bg-[#EFFAF7] hover:bg-[#E1F6F1] px-3.5 sm:px-4 py-2.5 sm:py-3 text-left flex items-center justify-between gap-3 transition-colors active:scale-[0.99] cursor-pointer shadow-xs"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-white border border-[#BCE8DF] flex items-center justify-center text-xl sm:text-2xl shrink-0">
-                🏡
-              </span>
-              <div className="min-w-0">
-                <div className="text-sm sm:text-base font-extrabold text-[#19534B] leading-tight truncate">
-                  {now.getDay() === 6
-                    ? lang === 'th'
-                      ? 'เก็บมือถือบ่ายวันหยุด (Free Day)'
-                      : 'Store Phone (Saturday Free Day)'
-                    : lang === 'th'
-                    ? 'กลับบ้าน'
-                    : 'Return Home'}
-                </div>
-                <p className="text-[11px] font-medium text-[#326E65] mt-0.5 truncate">
-                  {now.getDay() === 6
-                    ? lang === 'th'
-                      ? '🎈 วันเสาร์ Free Day 13:45–14:00 น. · สั่งเซเว่นได้นะคะ!'
-                      : '🎈 Saturday Free Day 13:45–14:00 · 7-Eleven orders open!'
-                    : kid.group === 1
-                    ? lang === 'th'
-                      ? 'เช็คสุขภาพ · ถ่ายรูป & Speedy Ninja'
-                      : 'Health check · Photo & Ninja'
-                    : kid.group === 2
-                    ? lang === 'th'
-                      ? 'เช็คสุขภาพ · ถ่ายรูป & คิวซักผ้า'
-                      : 'Health check · Photo & laundry'
-                    : lang === 'th'
-                    ? 'เช็คสุขภาพ · เก็บมือถือ & คิวซักผ้า'
-                    : 'Health check · Store phone'}
-                </p>
-              </div>
-            </div>
-            {kid.daily.returnedHomeChecked && (
-              <span className="text-sm font-extrabold text-[#2F685E] shrink-0">✓</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubModal('shift_night')}
-            className="min-h-[66px] sm:min-h-[74px] rounded-2xl border-2 border-[#CFC2EB] bg-[#F5F1FC] hover:bg-[#ECE4FA] px-3.5 sm:px-4 py-2.5 sm:py-3 text-left flex items-center justify-between gap-3 transition-colors active:scale-[0.99] cursor-pointer shadow-xs"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-white border border-[#DDD3F2] flex items-center justify-center text-xl sm:text-2xl shrink-0">
-                {now.getDay() === 6 ? '📱' : '✍️'}
-              </span>
-              <div className="min-w-0">
-                <div className="text-sm sm:text-base font-extrabold text-[#3E2B63] leading-tight truncate">
-                  {now.getDay() === 6
-                    ? lang === 'th'
-                      ? 'มารับโทรศัพท์มือถือ'
-                      : 'Pick Up Mobile Phone'
-                    : lang === 'th'
-                    ? 'ทำการบ้าน'
-                    : 'Homework'}
-                </div>
-                <p className="text-[11px] font-medium text-[#5B4782] mt-0.5 truncate">
-                  {now.getDay() === 6
-                    ? lang === 'th'
-                      ? 'Free Day 18:15–20:00 น. · คืนเสาร์ไม่ต้องเก็บมือถือ'
-                      : 'Free Day 18:15–20:00 · Keep phone tonight'
-                    : kid.group === 1
-                    ? lang === 'th'
-                      ? 'เรียนเสริม ขออนุญาต & ด่านบอส'
-                      : 'Study, homework & Boss Stage'
-                    : kid.group === 2
-                    ? lang === 'th'
-                      ? `เช็คลิสต์ · ขออนุญาต (${hwPermWin.labelTh}) & คืน ${hwCurfewEn}`
-                      : `Checklist · Homework (${hwPermWin.labelEn}) & ${hwCurfewEn}`
-                    : lang === 'th'
-                    ? 'ขออนุญาตทำการบ้าน & คืนมือถือ Curfew'
-                    : 'Homework permission & phone curfew'}
-                </p>
-              </div>
-            </div>
-            {(now.getDay() === 6
-              ? kid.daily.eveningPhoneUnlocked
-              : kid.daily.bossStageUnlocked || kid.daily.phoneReturnedChecked) && (
-              <span className="text-sm font-extrabold text-[#2F685E] shrink-0">✓</span>
-            )}
-          </button>
-
-        {/* Single Combined Button Hiding All Other Buttons & Utilities */}
-        {(() => {
-          const allToolsAlertCount =
-            incomingPendingVisits.length +
-            unvotedOpenPolls.length +
-            pendingDeedsCount +
-            (stepReminder.nextStep?.urgent ? 1 : 0);
-          return (
+          {/* Card 2: กระปุกหมูชมพู · กระปุกหมูทอง · ปุ่มสแกน Time Stamp */}
+          <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Pink Piggy Bank */}
             <button
               type="button"
-              onClick={() => setSubModal('all_tools_modal')}
-              className="w-full min-h-[66px] sm:min-h-[74px] rounded-2xl border-2 border-[#E7DAD0] bg-white hover:bg-[#FAF5EF] px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-3 transition-colors active:scale-[0.995] cursor-pointer shadow-xs"
+              onClick={() => setPiggyModal('pink')}
+              className="min-h-[104px] rounded-[24px] border-2 border-[#F3B7C0] bg-gradient-to-br from-[#FFF4F7] to-[#FFE7EE] hover:brightness-[0.98] p-4 text-left flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.99] pastel-shadow"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="h-10 w-10 sm:h-11 sm:w-11 rounded-xl bg-[#FFF6EA] border border-[#EED8BE] flex items-center justify-center text-xl sm:text-2xl shrink-0">
-                  🧰
-                </span>
-                <div className="min-w-0 text-left">
-                  <div className="text-sm sm:text-base font-extrabold text-[#3D322C] truncate">
-                    {lang === 'th'
-                      ? 'รวมปุ่มทั้งหมด & เมนูเพิ่มเติม'
-                      : 'All Menus & Extra Tools'}
-                  </div>
-                  <div className="text-[11px] text-[#7B695F] truncate">
-                    {lang === 'th'
-                      ? 'ร้านมินิมาร์ท · สัตว์เลี้ยง 10 สายพันธุ์ · ตารางเวร · แจ้งเตือน · กติกา · แจ้งป่วย'
-                      : 'Minimart · 10-Species Tamagotchi · Duties · Alerts · Rules · Illness'}
-                  </div>
-                </div>
+              <div className="h-14 w-14 rounded-2xl bg-white border border-[#F5CBD3] flex items-center justify-center shrink-0 p-1.5">
+                <PinkPiggySvg className="w-11 h-11" />
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {allToolsAlertCount > 0 && (
-                  <span className="rounded-full bg-[#E86F87] text-white px-2 py-0.5 text-[11px] font-extrabold tabular-nums">
-                    {allToolsAlertCount}
-                  </span>
-                )}
-                <span className="rounded-xl bg-[#F6EFE8] border border-[#E7DAD0] px-2.5 sm:px-3 py-1 text-xs font-bold text-[#5E4E45] whitespace-nowrap">
-                  {lang === 'th' ? 'เปิดดูทั้งหมด ▾' : 'Open All ▾'}
-                </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold text-[#8B1D36]">
+                  🐷 {lang === 'th' ? 'กระปุกหมูชมพู' : 'Pink Piggy Bank'}
+                </div>
+                <div className="text-xl font-extrabold text-[#5B1D2C] tabular-nums mt-0.5">
+                  {liveAllowance.coins.toLocaleString()} {lang === 'th' ? 'บาท' : 'THB'}
+                </div>
+                <div className="text-[11px] font-semibold text-[#7B4450] truncate">
+                  {lang === 'th' ? 'แตะดูประวัติ & แลกดาว →' : 'Tap to open & convert →'}
+                </div>
               </div>
             </button>
-          );
-        })()}
-      </div>
-      </div>
 
-      {/* Team Primary Tasks (Auto-Weighted) & Mentor Bonus History Card */}
-      {starBreakdown.team && (
-        <section className="rounded-[24px] border-2 border-[#E7C958] bg-[#FFFDF4] p-4 sm:p-5 pastel-shadow space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-2.5">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm sm:text-base font-extrabold text-[#3D322C]">
-                  {starBreakdown.team.emoji}{' '}
-                  {lang === 'th'
-                    ? `ดาวหน้าที่หลัก (${starBreakdown.team.nameTh}) & ดาวพิเศษจากพี่เลี้ยง`
-                    : `${starBreakdown.team.nameEn} · Primary Tasks & Mentor Stars`}
-                </h3>
-                <span className="rounded-xl border border-[#8FD4C6] bg-[#E8FAF6] px-2.5 py-0.5 text-[11px] font-extrabold text-[#114A42] tabular-nums">
-                  {lang === 'th'
-                    ? `มีทั้งหมด ${starBreakdown.activeTotalTasks} ภารกิจ (เฉลี่ยข้อละ ${formatStarCount(starBreakdown.weightPerTask)} ดาว)`
-                    : `${starBreakdown.activeTotalTasks} tasks (${formatStarCount(starBreakdown.weightPerTask)} ⭐ each)`}
-                </span>
+            {/* Golden Piggy Bank */}
+            <button
+              type="button"
+              onClick={() => setPiggyModal('gold')}
+              className="min-h-[104px] rounded-[24px] border-2 border-[#E7C958] bg-gradient-to-br from-[#FFFBEB] to-[#FFF2BD] hover:brightness-[0.98] p-4 text-left flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.99] pastel-shadow"
+            >
+              <div className="h-14 w-14 rounded-2xl bg-white border border-[#ECD374] flex items-center justify-center shrink-0 p-1.5">
+                <GoldenPiggySvg className="w-11 h-11" />
               </div>
-
-              <div className="rounded-xl border border-[#F2DA84] bg-[#FFF7D6] px-3 py-1.5 text-xs font-extrabold text-[#5A3B00] tabular-nums">
-                ⭐{' '}
-                {lang === 'th'
-                  ? `รวม ${formatStarCount(starBreakdown.totalStars)} ดวง (หน้าที่หลัก ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} ดวง + ดาวพิเศษจากพี่เลี้ยง ${formatStarCount(starBreakdown.mentorBonusTotal)} ดวง)`
-                  : `Total ${formatStarCount(starBreakdown.totalStars)} ⭐ (Primary ${formatStarCount(starBreakdown.primaryTaskStarsTotal)} + Mentor Bonus ${formatStarCount(starBreakdown.mentorBonusTotal)})`}
-                {starBreakdown.otherStarsDiff !== 0 && (
-                  <span className="ml-1.5 text-[11px] font-semibold text-[#7B695F]">
-                    {lang === 'th'
-                      ? `· อื่นๆ/แลกขนม ${starBreakdown.otherStarsDiff > 0 ? '+' : ''}${formatStarCount(starBreakdown.otherStarsDiff)}`
-                      : `· Other ${starBreakdown.otherStarsDiff > 0 ? '+' : ''}${formatStarCount(starBreakdown.otherStarsDiff)}`}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setTeamLogTab('tasks')}
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
-                  teamLogTab === 'tasks'
-                    ? 'border-[#3D322C] bg-[#3D322C] text-white'
-                    : 'border-[#EBD8C3] bg-white text-[#5E4E45]'
-                }`}
-              >
-                📋 {lang === 'th' ? `ภารกิจรอบนี้ (${starBreakdown.activeCompletedCount}/${starBreakdown.activeTotalTasks})` : `Tasks (${starBreakdown.activeCompletedCount}/${starBreakdown.activeTotalTasks})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTeamLogTab('mentor')}
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
-                  teamLogTab === 'mentor'
-                    ? 'border-[#8B1D36] bg-[#8B1D36] text-white'
-                    : 'border-[#F3B7C0] bg-[#FFF5F7] text-[#8B1D36]'
-                }`}
-              >
-                🌟 {lang === 'th' ? `ดาวพิเศษพี่เลี้ยง (${starBreakdown.mentorBonuses.length})` : `Mentor Bonus (${starBreakdown.mentorBonuses.length})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTeamLogTab('snapshots')}
-                className={`rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
-                  teamLogTab === 'snapshots'
-                    ? 'border-[#114A42] bg-[#114A42] text-white'
-                    : 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
-                }`}
-              >
-                🔒 {lang === 'th' ? `ยอดปิดรอบเก่า (${starBreakdown.snapshots.length})` : `Snapshots (${starBreakdown.snapshots.length})`}
-              </button>
-            </div>
-          </div>
-
-          {teamLogTab === 'tasks' && (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E5C52]">
-                <span>
-                  {lang === 'th'
-                    ? `${teamStarConfig.currentRoundLabel} · ทำครบ 100% รับเต็ม ${formatStarCount(starBreakdown.roundCapStars)} ดวงเท่ากันทุกทีม`
-                    : `${teamStarConfig.currentRoundLabel} · 100% = ${formatStarCount(starBreakdown.roundCapStars)} ⭐`}
-                </span>
-                <span className="font-extrabold text-[#114A42] tabular-nums">
-                  {formatStarCount(starBreakdown.activeRoundTaskStars)} / {formatStarCount(starBreakdown.roundCapStars)} ⭐
-                </span>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-[#EFE6DC] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#3AA89B] transition-all"
-                  style={{
-                    width: `${
-                      starBreakdown.roundCapStars > 0
-                        ? Math.min(100, Math.round((starBreakdown.activeRoundTaskStars / starBreakdown.roundCapStars) * 100))
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
-
-              {starBreakdown.team.tasks.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#DFD2C3] bg-white p-4 text-center text-xs text-[#7B695F]">
-                  {lang === 'th' ? 'ทีมนี้ยังไม่ได้เพิ่มภารกิจในรอบนี้ค่ะ' : 'No team tasks configured yet.'}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold text-[#6B4800]">
+                  🪙 {lang === 'th' ? 'กระปุกหมูทอง' : 'Golden Piggy Bank'}
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {starBreakdown.team.tasks.map((task) => {
-                    const done = starBreakdown.completedTaskIds.includes(task.id);
-                    return (
-                      <button
-                        key={task.id}
-                        type="button"
-                        onClick={() =>
-                          onUpdateKid(
-                            kid.id,
-                            (prev) =>
-                              toggleKidTeamTask(
-                                prev,
-                                task.id,
-                                teamStarConfig,
-                                now,
-                                `น้อง${kid.nickname}`
-                              ).updatedKid,
-                            `Team Task: ${task.titleTh}`
-                          )
+                <div className="text-xl font-extrabold text-[#4A380D] tabular-nums mt-0.5">
+                  {goldenPoolBalance.toLocaleString()} {lang === 'th' ? 'บาท' : 'THB'}
+                </div>
+                <div className="text-[11px] font-semibold text-[#7A5D1A] truncate">
+                  {lang === 'th' ? 'กองกลางออมสินบ้าน →' : 'Shared gold fund →'}
+                </div>
+              </div>
+            </button>
+
+            {/* Scan Time Stamp Button */}
+            <button
+              type="button"
+              onClick={() => setTimestampModalMode('profile')}
+              className="min-h-[104px] rounded-[24px] border-2 border-[#6CCBC0] bg-gradient-to-br from-[#EEFCF9] to-[#D4F5EE] hover:brightness-[0.98] p-4 text-left flex items-center gap-3.5 cursor-pointer transition-all active:scale-[0.99] pastel-shadow"
+            >
+              <div className="h-14 w-14 rounded-2xl bg-white border border-[#8FD4C6] flex items-center justify-center text-3xl shrink-0">
+                📸
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-extrabold text-[#114A42]">
+                  {lang === 'th' ? 'สแกน Time Stamp' : 'Time Stamp Scan'}
+                </div>
+                <div className="text-base sm:text-lg font-extrabold text-[#0B3B34] tabular-nums mt-0.5">
+                  {todayReturnPhotos.length > 0
+                    ? lang === 'th'
+                      ? `วันนี้ถ่ายแล้ว ${todayReturnPhotos.length} รูป`
+                      : `${todayReturnPhotos.length} photo(s) today`
+                    : lang === 'th'
+                    ? 'ถ่ายรูปเช็คอินเวลาจริง'
+                    : 'Live Check-In Photo'}
+                </div>
+                <div className="text-[11px] font-semibold text-[#236358] truncate">
+                  {lang === 'th' ? 'กดเพื่อเปิดกล้องประทับเวลา →' : 'Tap to open camera →'}
+                </div>
+              </div>
+            </button>
+          </section>
+
+          {/* Card 3: หัวข้อ 0001 – 0009 สำหรับน้องๆ (รวมในหน้าเดียวกับโปรไฟล์น้อง) */}
+          <section className="rounded-[24px] sm:rounded-[30px] border-2 border-[#B9E8DF] bg-[#FFFDF9] p-4 sm:p-5 pastel-shadow space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE6DC]">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#114A42]">
+                  🔢 {lang === 'th' ? 'หัวข้อ 0001 – 0009 สำหรับน้องๆ' : 'Shortcut Menu 0001 – 0009'}
+                </h2>
+                <p className="text-xs text-[#6E5C52] mt-0.5">
+                  {lang === 'th'
+                    ? 'แตะเลือกหัวข้อที่ต้องการใช้งานได้ทันทีค่ะ'
+                    : 'Tap any item below to open immediately.'}
+                </p>
+              </div>
+              <span className="rounded-xl bg-[#E8FAF6] border border-[#8FD4C6] px-3 py-1 text-xs font-extrabold text-[#114A42] tabular-nums">
+                {SHORTCUT_ENTRIES.length} {lang === 'th' ? 'หัวข้อหลัก' : 'Menus'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {SHORTCUT_ENTRIES.map((entry) => {
+                const isSelfie0008 = entry.targetMode === 'timestamp_camera';
+                const locked0008 = isSelfie0008 && !enableSelfieCheckIn0008;
+                return (
+                  <button
+                    key={entry.pin}
+                    type="button"
+                    onClick={() => {
+                      if (isSelfie0008) {
+                        if (!enableSelfieCheckIn0008) {
+                          onShowAlert({
+                            icon: '🔒',
+                            title:
+                              lang === 'th'
+                                ? 'ระบบเซลฟี่เช็คอิน (0008) ปิดอยู่ค่ะ'
+                                : 'Selfie Check-In (0008) is Locked',
+                            message:
+                              lang === 'th'
+                                ? 'ผู้สร้างยังไม่ได้กดสั่งอนุญาตให้เปิดใช้งานระบบเซลฟี่เช็คอิน (รหัส 0008) ในขณะนี้ค่ะ\nหมายเหตุ: น้องยังสามารถกดปุ่ม "📸 สแกน Time Stamp" ด้านบนได้ทันทีค่ะ'
+                                : 'Creator has not enabled Selfie Check-In (0008) yet. You can still use the Time Stamp Scan card above.',
+                            tone: 'pink',
+                          });
+                          return;
                         }
-                        className={`rounded-xl border px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                          done
-                            ? 'border-[#7CC6B8] bg-[#E8FAF6] text-[#114A42]'
-                            : 'border-[#EBD8C3] bg-white hover:bg-[#FFF9EB] text-[#3D322C]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-base shrink-0">{done ? '✅' : '⬜'}</span>
-                          <span className="text-xs font-bold truncate">
-                            {task.emoji} {lang === 'th' ? task.titleTh : task.titleEn || task.titleTh}
-                          </span>
-                        </div>
-                        <span className="rounded-lg bg-white/90 border border-[#E7D8BE] px-2 py-0.5 text-[11px] font-extrabold text-[#6B4800] shrink-0 tabular-nums">
-                          +{formatStarCount(starBreakdown.weightPerTask)} ⭐
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {teamLogTab === 'mentor' && (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#7B2E3B]">
-                {lang === 'th'
-                  ? '🌟 ดาวพิเศษจากพี่เลี้ยง (Manual Mentor Bonus) ไม่ติดเพดาน 10 ดวง และไม่ถูกหารเฉลี่ย'
-                  : '🌟 Manual Mentor Bonus stars are uncapped and added directly to your total.'}
-              </div>
-              {starBreakdown.mentorBonuses.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#F3B7C0] bg-white p-4 text-center text-xs text-[#7B695F]">
-                  {lang === 'th' ? 'ยังไม่มีรายการดาวพิเศษจากพี่เลี้ยงค่ะ' : 'No mentor bonus entries yet.'}
-                </div>
-              ) : (
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                  {starBreakdown.mentorBonuses.map((mb) => (
-                    <div
-                      key={mb.id}
-                      className="rounded-xl border border-[#F5D6E0] bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
+                        setTimestampModalMode('shortcut_0008');
+                        return;
+                      }
+                      if (entry.targetMode && entry.targetMode !== 'timestamp_camera') {
+                        onNavigateShortcutMode?.(entry.targetMode);
+                      }
+                    }}
+                    className={`min-h-[68px] rounded-2xl border p-3.5 text-left flex items-center justify-between gap-3 cursor-pointer transition-all hover:brightness-[0.98] active:scale-[0.99] ${entry.rowCls}`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="h-11 w-11 rounded-xl bg-white border border-[#E6DCD2] flex items-center justify-center text-2xl shrink-0 shadow-2xs">
+                        {locked0008 ? '🔒' : entry.emoji}
+                      </span>
                       <div className="min-w-0">
-                        <div className="font-bold text-[#3D322C]">{mb.note}</div>
-                        <div className="text-[11px] text-[#7B695F] tabular-nums">
-                          {lang === 'th' ? `โดย ${mb.mentorName}` : `By ${mb.mentorName}`} ·{' '}
-                          {new Date(mb.timestamp).toLocaleString(lang === 'th' ? 'th-TH' : 'en-US')}
+                        <div className="text-xs sm:text-sm font-extrabold text-[#3D322C] truncate">
+                          {lang === 'th' ? entry.titleTh : entry.titleEn}
+                        </div>
+                        <div className="text-[11px] text-[#6E5C52] truncate mt-0.5">
+                          {lang === 'th' ? entry.summaryTh : entry.summaryEn}
                         </div>
                       </div>
-                      <span className="rounded-xl bg-[#FFF5BA] border border-[#E7C958] px-2.5 py-1 font-extrabold text-[#6B4800] shrink-0 tabular-nums">
-                        +{formatStarCount(mb.amount)} ⭐
-                      </span>
                     </div>
-                  ))}
-                </div>
-              )}
+                    <span className="rounded-xl bg-white border border-[#DED2C4] px-2.5 py-1 font-mono text-xs font-extrabold text-[#3D322C] tabular-nums shrink-0">
+                      {entry.pin}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          )}
-
-          {teamLogTab === 'snapshots' && (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#114A42]">
-                {lang === 'th'
-                  ? '🔒 ยอดดาวหน้าที่หลักจากรอบที่ผ่านมาจะถูกล็อกเป็น Snapshot ถาวร (ไม่หายแม้แอดมินปรับเพิ่ม/ลดภารกิจภายหลัง)'
-                  : '🔒 Past round primary task stars are permanently locked as snapshots.'}
-              </div>
-              {starBreakdown.snapshots.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#8FD4C6] bg-white p-4 text-center text-xs text-[#7B695F]">
-                  {lang === 'th' ? 'ยังไม่มีรอบเก่าที่ปิดยอด Snapshot ค่ะ' : 'No closed round snapshots yet.'}
-                </div>
-              ) : (
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-                  {starBreakdown.snapshots.map((snap) => (
-                    <div
-                      key={snap.id}
-                      className="rounded-xl border border-[#BCE5DC] bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-[#3D322C]">
-                          🔒 {snap.labelTh} · {snap.teamNameTh}
-                        </div>
-                        <div className="text-[11px] text-[#6E5C52] tabular-nums">
-                          {lang === 'th'
-                            ? `ทำ ${snap.completedTasks}/${snap.totalTasks} ภารกิจ (ข้อละ ${formatStarCount(snap.weightPerTask)} ดวง)`
-                            : `${snap.completedTasks}/${snap.totalTasks} tasks (${formatStarCount(snap.weightPerTask)} ⭐ each)`}
-                        </div>
-                      </div>
-                      <span className="rounded-xl bg-[#E8FAF6] border border-[#8FD4C6] px-2.5 py-1 font-extrabold text-[#114A42] shrink-0 tabular-nums">
-                        +{formatStarCount(snap.earnedStars)} ⭐
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Holiday Penalty Voting & New Self-Tap Morning Check-In Info for Kids */}
-      <HolidayCheckInNoticeCard lang={lang} variant="kid_home" defaultExpanded />
+          </section>
+      </div>
 
       {/* ---------------- SUB-MODALS ---------------- */}
       {subModal && (
@@ -3274,7 +2756,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                 {subModal === 'friend_visit_modal' && (lang === 'th' ? '🏠 ไปบ้านเพื่อน & ฝากข้อความทักทาย' : '🏠 Visit a Friend & Hangout')}
                 {subModal === 'staff_roster' && (lang === 'th' ? '👩‍🏫🚐 ตารางงานพี่เลี้ยง ไนท์วอช & ตารางขับรถ' : '👩‍🏫🚐 Staff Shift, Night Watch & Driving Roster')}
                 {subModal === 'kid_duties_modal' && (lang === 'th' ? '📋 ช่องตารางเวรต่างๆ ของน้อง (เวรวันหยุด 14 โซน · ห้องครัว · ทิ้งขยะ)' : '📋 Kid Duty Schedules (Holiday Cleaning · Kitchen · Trash)')}
-                {subModal === 'pet_modal' && (lang === 'th' ? '🐾 สัตว์เลี้ยงทามาก๊อตจิ (10 สายพันธุ์ · ให้อาหารรับดาว)' : '🐾 Tamagotchi Companion (10 Species)')}
                 {subModal === 'profile_modal' && (lang === 'th' ? `🩷 พื้นที่ของฉัน · น้อง${kid.nickname}` : `🩷 My Space · ${kid.nickname}`)}
               </h3>
               {!(subModal === 'sick_report' && pendingSickLineText && !sickLineCopied) && (
@@ -3378,24 +2859,9 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
 
                   {/* Status summary & badges */}
                   <div className="rounded-2xl border border-[#EAE1D8] bg-white px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-[#5E4E45]">
-                    {kid.pet ? (() => {
-                      const sp = getPetSpeciesInfo(kid.pet.species);
-                      const lv = computeLivePetStats(kid.pet, now);
-                      const fs = getPetFeedStarStatus(kid.pet, todayKey);
-                      return (
-                        <span>
-                          {sp.emoji}{' '}
-                          {lang === 'th'
-                            ? `${kid.pet.name} (${sp.nameTh} Lv.${lv.level} · ⭐ อาหารวันนี้ ${fs.usedToday}/3)`
-                            : `${kid.pet.name} (${sp.nameEn} Lv.${lv.level} · ⭐ Feed ${fs.usedToday}/3)`}
-                        </span>
-                      );
-                    })() : (
-                      <span>🐾 {lang === 'th' ? 'ยังไม่รับเลี้ยงทามาก๊อตจิ (ฟรี 10 สายพันธุ์)' : 'No Tamagotchi yet (10 free)'}</span>
-                    )}
                     {speedyRemainingSec !== null && (
                       <span className="text-[#B84A39] tabular-nums">
-                        · 🥷 Speedy Ninja {speedyMM}:{speedySS}
+                        🥷 Speedy Ninja {speedyMM}:{speedySS}
                       </span>
                     )}
                     {isSickToday && <span className="text-[#2F685E]">· 🤒 {lang === 'th' ? 'แจ้งป่วยวันนี้' : 'Sick Today'}</span>}
@@ -3426,12 +2892,12 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     </div>
                   )}
 
-                  {/* Section 1: Shop, Tamagotchi & Friends */}
+                  {/* Section 1: Shop & Friends */}
                   <div className="space-y-2">
                     <div className="text-xs font-extrabold text-[#6E5C52]">
-                      ✨ {lang === 'th' ? 'ร้านค้า · สัตว์เลี้ยงทามาก๊อตจิ · เพื่อนบ้าน' : 'Shop, Tamagotchi & Friends'}
+                      ✨ {lang === 'th' ? 'ร้านค้า & เพื่อนบ้าน' : 'Shop & Friends'}
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -3442,23 +2908,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                       >
                         <span className="text-lg">🏪</span>
                         <span className="truncate">{lang === 'th' ? 'มินิมาร์ท & ร้านค้าดาว' : 'Minimart & Shop'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setSubModal('pet_modal')}
-                        className="min-h-[52px] rounded-xl border-2 border-[#F3B7C0] bg-[#FFF0F4] hover:bg-[#FFE3EC] px-3 py-2 text-left flex items-center gap-2 text-xs font-extrabold text-[#7B2E3B] cursor-pointer"
-                      >
-                        <span className="text-lg">
-                          {kid.pet ? getPetSpeciesInfo(kid.pet.species).emoji : '🐾'}
-                        </span>
-                        <span className="truncate">
-                          {kid.pet
-                            ? `${kid.pet.name} (10 สายพันธุ์)`
-                            : lang === 'th'
-                            ? 'ทามาก๊อตจิ (10 สายพันธุ์)'
-                            : 'Tamagotchi (10 Breeds)'}
-                        </span>
                       </button>
 
                       <button
@@ -5368,32 +4817,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
               />
             )}
 
-            {/* TAMAGOTCHI PET COMPANION MODAL */}
-            {subModal === 'pet_modal' && (
-              <PetTamagotchiModal
-                pet={kid.pet}
-                now={now}
-                lang={lang}
-                latestAnnouncement={
-                  topAnnouncement ?? {
-                    id: dynamicEventAnnouncement.id,
-                    title: lang === 'th' ? dynamicEventAnnouncement.titleTh : dynamicEventAnnouncement.titleEn,
-                    body: lang === 'th' ? dynamicEventAnnouncement.bodyTh : dynamicEventAnnouncement.bodyEn,
-                    priority: 'normal',
-                    pinned: true,
-                    authorName: 'ระบบเวลาบ้าน Barnhem',
-                    authorRole: 'Schedule',
-                    createdAt: now.toISOString(),
-                  }
-                }
-                announcementCount={activeScheduledAnnouncements.length + 1}
-                onSavePet={(nextPet, label, bonusStars, starReason) =>
-                  handleSavePetWithStars(nextPet, label, bonusStars, starReason)
-                }
-                onOpenAnnouncementsWithTreat={() => setSubModal('announcements_modal')}
-              />
-            )}
-
             {/* MY SPACE + PROFILE MODAL (Combined Personal Profile & Notebook) */}
             {(subModal === 'profile_modal' || subModal === 'my_space') && (
               <div className="space-y-4">
@@ -5540,24 +4963,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                         {incomingPendingVisits.length}
                       </span>
                     )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSubModal('pet_modal')}
-                    className="min-h-[48px] rounded-2xl bg-[#FFE8EF] hover:bg-[#FFD7E4] border border-[#F3B7C0] px-4 py-2.5 text-left flex items-center justify-between gap-2 text-sm font-bold text-[#7B2E3B] cursor-pointer"
-                  >
-                    <span>
-                      {kid.pet ? getPetSpeciesInfo(kid.pet.species).emoji : '🐾'}{' '}
-                      {kid.pet
-                        ? lang === 'th'
-                          ? `สัตว์เลี้ยงทามาก๊อตจิ (${kid.pet.name})`
-                          : `Tamagotchi (${kid.pet.name})`
-                        : lang === 'th'
-                        ? 'เลือกสัตว์เลี้ยง 10 สายพันธุ์'
-                        : 'Adopt Tamagotchi (10 Breeds)'}
-                    </span>
-                    <span className="text-xs opacity-80">→</span>
                   </button>
 
                   <button
@@ -8293,7 +7698,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
       )}
 
       <PiggyBankModals
-        activeModal={coinsEnabled ? piggyModal : null}
+        activeModal={piggyModal}
         kid={kid}
         allowance={liveAllowance}
         goldenPoolLogs={goldenPoolLogs}
@@ -8301,6 +7706,26 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
         lang={lang}
         onClose={() => setPiggyModal(null)}
         onExchangeStarsToCoins={handleExchangeStarsToCoins}
+      />
+
+      <TimestampCameraModal
+        open={Boolean(timestampModalMode)}
+        kids={kidsList}
+        kidsWithoutPhoneIds={settings?.kidsWithoutPhoneIds ?? []}
+        staffPins={staffPins}
+        now={now}
+        lang={lang}
+        orgName="Barnhem Care & Kids"
+        todayPhotos={returnHomePhotos.filter((p) => p.dateKey === todayKey)}
+        allPhotos={returnHomePhotos}
+        returnHomeDriveUrl={returnHomeDriveUrl}
+        syncWebhookUrl={syncWebhookUrl}
+        initialSelectedKidId={timestampModalMode === 'profile' ? kid.id : undefined}
+        allowProfileSubjectOverride={timestampModalMode === 'profile'}
+        onSavePhoto={onSaveReturnHomePhoto}
+        onDeletePhoto={onDeleteReturnHomePhoto}
+        onClose={() => setTimestampModalMode(null)}
+        onShowAlert={onShowAlert}
       />
 
       <PenaltyNoticeModal

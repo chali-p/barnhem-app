@@ -1,5 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { CloudUser } from '../supabase';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CloudUser,
+  getSupabaseConfigError,
+  isSupabaseConfigured,
+  signInWithGoogleCloud,
+  signOutCloud,
+  SUPABASE_URL,
+} from '../supabase';
 import {
   Announcement,
   AppSettings,
@@ -19,13 +26,10 @@ import {
   StaffLeaveRecord,
   WeeklyActivityLog,
 } from '../types/barnhem';
-import {
-  formatLeaveKindTh,
-  formatLeaveSpanTh,
-  formatMinutesToHHMM,
-  getShiftCoverageAtDateTime,
-} from '../data/staffSchedule';
 import { FESTIVAL_CATALOG } from '../utils/festivalAndEvents';
+import { getKidLoginPermission } from '../utils/expressKiosk';
+import { getNanny2027OnDutyNow } from '../utils/nanny2027Logic';
+import { loadNanny2027State, normalizeNanny2027State } from '../utils/nanny2027Storage';
 import { ensureCurrentWeekAllowance, getKidEconomyConfig } from '../utils/piggyBank';
 import {
   findPinConflict,
@@ -41,16 +45,21 @@ import {
   downloadJsonBackup,
   GOOGLE_APPS_SCRIPT_TEMPLATE,
 } from '../utils/syncStorage';
+import { BarnhemNanny2027View } from './BarnhemNanny2027View';
 import { CareCommunityPanel } from './CareCommunityPanel';
 import { PinPadModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { HomeAnnouncementBox } from './HomeAnnouncementBox';
 import { KidAwayScheduleManager } from './KidAwayScheduleManager';
+import { KidBirthdayManagerCard } from './KidBirthdayManagerCard';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
-import { MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
+import {
+  isMasterAdminEmail,
+  MASTER_ADMIN_EMAIL,
+  subscribeNanny2027Realtime,
+  testSupabaseConnection,
+} from '../services/supabaseSync';
 import { QrBarcodeSheet } from './QrBarcodeSheet';
-import { StaffLeavePanel } from './StaffLeavePanel';
-import { StaffRosterPanel } from './StaffRosterPanel';
 import { TeamStarsManagerPanel } from './TeamStarsManagerPanel';
 import { TimestampCameraModal } from './TimestampCameraModal';
 import { WeeklyActivityLogPanel } from './WeeklyActivityLogPanel';
@@ -59,7 +68,9 @@ interface CreatorViewProps {
   state: AppState;
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
+  cloudSyncError?: string | null;
   onForceSeedCloud: () => Promise<void>;
+  onPullFromCloud?: () => Promise<void>;
   now: Date;
   lang: Language;
   unlocked: boolean;
@@ -117,13 +128,16 @@ interface CreatorViewProps {
     eventLabel: string
   ) => void;
   onOpenMysteryBoard?: () => void;
+  onOpenNanny2027?: () => void;
 }
 
 export const CreatorView: React.FC<CreatorViewProps> = ({
   state,
   cloudUser,
   cloudSyncing,
+  cloudSyncError = null,
   onForceSeedCloud,
+  onPullFromCloud,
   now,
   lang,
   unlocked,
@@ -175,11 +189,14 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   onDeleteReturnHomePhoto,
   onApplyTeamStarsState,
   onOpenMysteryBoard,
+  onOpenNanny2027,
 }) => {
   const [pinInput, setPinInput] = useState('');
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [timestampGalleryOpen, setTimestampGalleryOpen] = useState(false);
   const [showSelfiePhoneRoster, setShowSelfiePhoneRoster] = useState(false);
+  const [kidLoginGroupFilter, setKidLoginGroupFilter] = useState<0 | 1 | 2 | 3>(0);
+  const [kidLoginSearch, setKidLoginSearch] = useState('');
 
   // Shop Item Creation State
   const [itemNameTh, setItemNameTh] = useState('');
@@ -193,6 +210,14 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   const [webhookInput, setWebhookInput] = useState(state.settings.syncWebhookUrl);
   const [returnDriveInput, setReturnDriveInput] = useState(state.settings.returnHomeDriveUrl);
   const [showAppsScriptHelper, setShowAppsScriptHelper] = useState(false);
+  const [supabaseConnectBusy, setSupabaseConnectBusy] = useState(false);
+  const [supabaseTesting, setSupabaseTesting] = useState(false);
+  const [supabaseTestResult, setSupabaseTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [newSupabaseEmail, setNewSupabaseEmail] = useState('');
+  const [showSupabaseAllowlist, setShowSupabaseAllowlist] = useState(false);
 
   useEffect(() => {
     setWebhookInput(state.settings.syncWebhookUrl);
@@ -211,7 +236,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   const [awaySecretDraftDate, setAwaySecretDraftDate] = useState(
     state.settings.kidAwaySecretDateKey ?? getDateKey(now)
   );
-  const [showRosterRadar, setShowRosterRadar] = useState(false);
+  const [nanny2027State, setNanny2027State] = useState(() => loadNanny2027State());
   const [penaltyFilter, setPenaltyFilter] = useState<'all' | 'with_penalty'>('all');
   const [penaltySearch, setPenaltySearch] = useState('');
   const [communityTabRequest, setCommunityTabRequest] = useState<{
@@ -229,6 +254,8 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   type CreatorSectionKey =
     | 'teamStars'
     | 'kidAwaySchedule'
+    | 'kidBirthdays'
+    | 'kidLoginAccess'
     | 'awaySecret'
     | 'piggyRates'
     | 'piggyKids'
@@ -247,6 +274,8 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   const CREATOR_SECTION_KEYS: CreatorSectionKey[] = [
     'teamStars',
     'kidAwaySchedule',
+    'kidBirthdays',
+    'kidLoginAccess',
     'awaySecret',
     'piggyRates',
     'piggyKids',
@@ -521,14 +550,29 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
     );
   });
   const globalDaily = Math.min(500, Math.max(10, Math.round(Number(state.settings.dailyAllowanceThb ?? 70))));
-  const staffLeaves = state.staffLeaves ?? [];
   const todayKey = getDateKey(now);
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const todayCoverage = getShiftCoverageAtDateTime(
-    now,
-    nowMinutes,
-    staffLeaves,
-    state.settings.isPublicHolidayToday
+  useEffect(() => {
+    const syncLocal = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail === 'object') {
+        setNanny2027State(normalizeNanny2027State(detail));
+      } else {
+        setNanny2027State(loadNanny2027State());
+      }
+    };
+    window.addEventListener('barnhem-nanny2027-updated', syncLocal);
+    const unsub = subscribeNanny2027Realtime(
+      (payload) => setNanny2027State(normalizeNanny2027State(payload)),
+      () => {}
+    );
+    return () => {
+      window.removeEventListener('barnhem-nanny2027-updated', syncLocal);
+      unsub();
+    };
+  }, []);
+  const nannyLiveSummary = useMemo(
+    () => getNanny2027OnDutyNow(nanny2027State, now),
+    [nanny2027State, now]
   );
   const staffPins = Array.from(
     new Set([
@@ -670,17 +714,22 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         </div>
       )}
 
-      {/* Urgent Staff Leave & Live Duty Alert Strip for Creator */}
-      {(todayCoverage.leavesForDate.length > 0 || todayCoverage.alertsTh.length > 0) && (
-        <section className="no-print rounded-[24px] border-2 border-[#EE9CAF] bg-gradient-to-r from-[#FFF1F4] to-[#FFF9EE] p-4 pastel-shadow space-y-2">
+      {/* Live Barnhem Nanny 2027 Duty & Pending Leave Alert Strip for Creator */}
+      {(nannyLiveSummary.pendingLeaveCount > 0 || nannyLiveSummary.todayLeaveCount > 0) && (
+        <section className="no-print rounded-[24px] border-2 border-[#EE9CAF] bg-gradient-to-r from-[#FFF1F4] to-[#FFF9EE] p-4 pastel-shadow">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs sm:text-sm font-extrabold text-[#8B1D36]">
-              🚨 {lang === 'th' ? 'แจ้งเตือนพี่เลี้ยงลางานวันนี้' : 'Staff Leave Alert Today'}
+              🗓️{' '}
+              {lang === 'th'
+                ? `Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} · รออนุมัติลา ${nannyLiveSummary.pendingLeaveCount} รายการ · ลาวันนี้ ${nannyLiveSummary.todayLeaveCount} คน`
+                : `Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} · ${nannyLiveSummary.pendingLeaveCount} pending · ${nannyLiveSummary.todayLeaveCount} on leave today`}
               <span className="ml-2 font-bold text-[#1B544A]">
-                · 🕒 เข้าเวรเวลา {formatMinutesToHHMM(nowMinutes)} น.:{' '}
-                {todayCoverage.onDutyNowNames.length > 0
-                  ? todayCoverage.onDutyNowNames.join(', ')
-                  : 'ยังไม่มีผู้เข้าเวร!'}
+                · 🕒 {nannyLiveSummary.effectiveHHMM} น.:{' '}
+                {nannyLiveSummary.onDutyNamesTh.length > 0
+                  ? nannyLiveSummary.onDutyNamesTh.join(', ')
+                  : lang === 'th'
+                  ? 'ไม่มีผู้เข้าเวร'
+                  : 'None'}
               </span>
             </div>
             <button
@@ -695,51 +744,17 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                 }
                 window.setTimeout(() => {
                   document
-                    .getElementById('staff-leave-section')
+                    .getElementById('barnhem-nanny-2027-section')
                     ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }, 40);
               }}
               className="rounded-xl bg-[#9E1C36] hover:bg-[#7D1429] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
             >
-              🏖️ {lang === 'th' ? 'เปิดส่วนจัดการลา & เช็คเวร ↓' : 'Open Leave & Roster ↓'}
+              🗓️{' '}
+              {lang === 'th'
+                ? `เปิดตารางงานใหม่ Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} ↓`
+                : `Open Barnhem Nanny ${nannyLiveSummary.effectiveDateKey.slice(0, 4)} ↓`}
             </button>
-          </div>
-          {todayCoverage.alertsTh.map((a, idx) => (
-            <div
-              key={idx}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                a.severity === 'critical'
-                  ? 'bg-[#FFE2E8] border border-[#E58AA0] text-[#8B1D36]'
-                  : 'bg-[#FFF5BA] border border-[#E8C84A] text-[#5A4208]'
-              }`}
-            >
-              {a.text}
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            {todayCoverage.leavesForDate.map((l) => (
-              <div
-                key={l.id}
-                className="rounded-xl border border-[#F3C5CE] bg-white px-3 py-1.5 text-xs flex flex-wrap items-center gap-2"
-              >
-                <span className="font-extrabold text-[#3D322C]">
-                  [{l.dateKey === todayKey ? 'วันนี้' : l.dateKey}] {formatLeaveKindTh(l.kind)} · {l.staffName}
-                </span>
-                <span className="text-[#6E5C52]">{formatLeaveSpanTh(l)}</span>
-                <span className="font-bold text-[#1A5E52]">
-                  → แทน: {l.substituteName || 'ยังไม่ระบุคนแทน'}
-                </span>
-                {!l.acknowledgedBy && (
-                  <button
-                    type="button"
-                    onClick={() => onAcknowledgeLeave(l.id, 'พี่กิ๊ก (Creator)')}
-                    className="rounded-lg bg-[#D4F0F0] hover:bg-[#BBE5E1] px-2 py-0.5 text-[11px] font-bold text-[#144740] cursor-pointer"
-                  >
-                    ✓ รับทราบ
-                  </button>
-                )}
-              </div>
-            ))}
           </div>
         </section>
       )}
@@ -785,6 +800,285 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         isCollapsed={Boolean(hiddenSections.kidAwaySchedule)}
         onToggleCollapse={() => toggleSection('kidAwaySchedule')}
       />
+
+      {/* 0B. KIDS' BIRTHDAYS & HOME CELEBRATION CAKE */}
+      <KidBirthdayManagerCard
+        kids={allKids}
+        now={now}
+        lang={lang}
+        readOnly={readOnly}
+        isCollapsed={Boolean(hiddenSections.kidBirthdays)}
+        onToggleCollapse={() => toggleSection('kidBirthdays')}
+        onUpdateKid={onUpdateKid}
+        onShowAlert={onShowAlert}
+      />
+
+      {/* 0C. KID LOGIN PERMISSIONS (PHONE OWNERS & MENTOR-SELECTED KIDS) */}
+      {(() => {
+        const allowPhoneKidsLogin = state.settings.allowPhoneKidsLogin !== false;
+        const withoutPhoneSet = new Set(state.settings.kidsWithoutPhoneIds ?? []);
+        const manualAllowedIds = state.settings.allowedKidLoginIds ?? [];
+        const manualAllowedSet = new Set(manualAllowedIds);
+
+        const permittedKidsCount = allKids.filter(
+          (k) => getKidLoginPermission(k.id, state.settings).allowed
+        ).length;
+        const phoneKidsCount = allKids.filter((k) => !withoutPhoneSet.has(k.id)).length;
+        const manualCount = allKids.filter((k) => manualAllowedSet.has(k.id)).length;
+
+        const filteredLoginKids = allKids.filter((k) => {
+          if (kidLoginGroupFilter !== 0 && k.group !== kidLoginGroupFilter) return false;
+          const q = kidLoginSearch.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            k.nickname.toLowerCase().includes(q) ||
+            k.fullName.toLowerCase().includes(q) ||
+            k.id.toLowerCase().includes(q)
+          );
+        });
+
+        const toggleKidPhoneStatus = (kidId: string) => {
+          const current = state.settings.kidsWithoutPhoneIds ?? [];
+          const next = current.includes(kidId)
+            ? current.filter((id) => id !== kidId)
+            : [...current, kidId];
+          onUpdateSettings({ kidsWithoutPhoneIds: next.slice(0, 100) });
+        };
+
+        const toggleKidManualLogin = (kidId: string) => {
+          const current = state.settings.allowedKidLoginIds ?? [];
+          const next = current.includes(kidId)
+            ? current.filter((id) => id !== kidId)
+            : [...current, kidId];
+          onUpdateSettings({ allowedKidLoginIds: next.slice(0, 100) });
+        };
+
+        return (
+          <section
+            id="creator-kid-login-access"
+            className="no-print rounded-[28px] border-2 border-[#A7D8CE] bg-gradient-to-br from-[#F1FCF9] via-[#FFFDF9] to-[#F3FAFF] p-4 sm:p-5 pastel-shadow space-y-3.5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xl">🔐</span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#114A42]">
+                    {lang === 'th'
+                      ? 'สิทธิ์การล็อกอินเข้าโปรไฟล์เด็ก (มีมือถือ / พี่เลี้ยงเลือกอนุญาต)'
+                      : 'Kid Profile Login Permissions (Phone Owners / Mentor Selected)'}
+                  </h3>
+                  <span className="rounded-xl border border-[#8FD4C6] bg-[#E8FAF6] px-2.5 py-0.5 text-xs font-extrabold text-[#114A42] tabular-nums">
+                    🔓 {lang === 'th' ? `ล็อกอินได้ ${permittedKidsCount}/${allKids.length} คน` : `${permittedKidsCount}/${allKids.length} Allowed`}
+                  </span>
+                </div>
+                <p className="text-xs text-[#2B5B53]">
+                  {lang === 'th'
+                    ? 'กำหนดให้น้องสามารถใช้รหัส PIN 4 หลัก หรือสแกน QR หน้าแรกเพื่อเข้าโปรไฟล์ตัวเองได้ หากเปิดสิทธิ์ "เด็กที่มีมือถือ" หรือพี่เลี้ยง/ผู้สร้างเลือกอนุญาตชื่อไว้ด้านล่างค่ะ'
+                    : 'Allow kids to sign into their profile via 4-digit PIN or QR scan when they own a mobile phone or are explicitly permitted below.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !allowPhoneKidsLogin;
+                    onUpdateSettings({ allowPhoneKidsLogin: next });
+                  }}
+                  className={`min-h-[38px] rounded-xl border px-3.5 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                    allowPhoneKidsLogin
+                      ? 'border-[#114A42] bg-[#114A42] text-white'
+                      : 'border-[#F3B7C0] bg-[#FFF0F3] text-[#8B1D36]'
+                  }`}
+                >
+                  {allowPhoneKidsLogin
+                    ? lang === 'th'
+                      ? `📱 อนุญาตคนมีมือถืออัตโนมัติ: เปิด (${phoneKidsCount} คน)`
+                      : `📱 Auto-Allow Phone Kids: ON (${phoneKidsCount})`
+                    : lang === 'th'
+                    ? '📵 อนุญาตคนมีมือถืออัตโนมัติ: ปิดอยู่'
+                    : '📵 Auto-Allow Phone Kids: OFF'}
+                </button>
+                {renderSectionToggleButton(
+                  'kidLoginAccess',
+                  'bg-[#E8FAF6] hover:bg-[#D5F4EE] border-[#8FD4C6] text-[#114A42]'
+                )}
+              </div>
+            </div>
+
+            {!hiddenSections.kidLoginAccess && (
+              <div className="rounded-2xl border border-[#CBECE5] bg-white p-3.5 sm:p-4 space-y-3">
+                {/* Summary & Quick Presets */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE6DC]">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                    <span className="rounded-lg border border-[#BEE8DF] bg-[#ECFDF9] px-2.5 py-1 text-[#114A42] tabular-nums">
+                      📱 มีมือถือ {phoneKidsCount} คน
+                    </span>
+                    <span className="rounded-lg border border-[#C7D9F6] bg-[#EFF5FF] px-2.5 py-1 text-[#1D4D73] tabular-nums">
+                      ✅ พี่เลี้ยงเลือกอนุญาต {manualCount} คน
+                    </span>
+                    <span className="rounded-lg border border-[#E5DAD0] bg-[#FAF6F2] px-2.5 py-1 text-[#6E5C52] tabular-nums">
+                      🔒 ปิดล็อกอิน {allKids.length - permittedKidsCount} คน
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const group1Ids = allKids.filter((k) => k.group === 1).map((k) => k.id);
+                        onUpdateSettings({ kidsWithoutPhoneIds: group1Ids });
+                      }}
+                      className="rounded-xl border border-[#F3D9B1] bg-[#FFF8EB] hover:bg-[#FDECC8] px-2.5 py-1.5 text-[11px] font-bold text-[#7C4A03] cursor-pointer"
+                    >
+                      📵 {lang === 'th' ? 'ตั้งน้องเล็ก (กลุ่ม 1) ไม่มีมือถือ' : 'Group 1 No Phone'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ allowedKidLoginIds: allKids.map((k) => k.id) })
+                      }
+                      className="rounded-xl border border-[#BEDBF0] bg-[#EDF6FF] hover:bg-[#DCEEFF] px-2.5 py-1.5 text-[11px] font-bold text-[#1D4D73] cursor-pointer"
+                    >
+                      ✅ {lang === 'th' ? 'พี่เลี้ยงเลือกทุกคน' : 'Allow All Manually'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ allowedKidLoginIds: [] })}
+                      className="rounded-xl border border-[#EBD8C3] bg-white hover:bg-[#F9F4EE] px-2.5 py-1.5 text-[11px] font-bold text-[#6E5C52] cursor-pointer"
+                    >
+                      🧹 {lang === 'th' ? 'ล้างชื่อที่พี่เลี้ยงเลือก' : 'Clear Manual List'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Group Filter & Search */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {([0, 1, 2, 3] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setKidLoginGroupFilter(g)}
+                        className={`rounded-xl border px-3 py-1 text-xs font-bold cursor-pointer ${
+                          kidLoginGroupFilter === g
+                            ? 'border-[#114A42] bg-[#114A42] text-white'
+                            : 'border-[#DCE8E4] bg-[#F8FCFB] text-[#4E5E5B]'
+                        }`}
+                      >
+                        {g === 0
+                          ? lang === 'th'
+                            ? `ทั้งหมด (${allKids.length})`
+                            : `All (${allKids.length})`
+                          : lang === 'th'
+                          ? `กลุ่ม ${g}`
+                          : `Group ${g}`}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={kidLoginSearch}
+                    onChange={(e) => setKidLoginSearch(e.target.value)}
+                    placeholder={lang === 'th' ? '🔍 ค้นหาชื่อน้อง...' : '🔍 Search kid...'}
+                    className="rounded-xl border border-[#DCE8E4] bg-[#FBFDFC] px-3 py-1.5 text-xs text-[#3D322C] w-full sm:w-52 focus:outline-none focus:ring-2 focus:ring-[#8FD4C6]"
+                  />
+                </div>
+
+                {/* Kid Permission Cards Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {filteredLoginKids.map((kid) => {
+                    const perm = getKidLoginPermission(kid.id, state.settings);
+                    return (
+                      <div
+                        key={kid.id}
+                        className={`rounded-2xl border p-3 space-y-2 transition-colors ${
+                          perm.allowed
+                            ? 'border-[#9ADCCF] bg-[#F3FCF9]'
+                            : 'border-[#E6DDD4] bg-[#FAF8F5]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xl shrink-0">{kid.emoji}</span>
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-extrabold text-[#3D322C] truncate">
+                                น้อง{kid.nickname}
+                              </div>
+                              <div className="text-[10px] font-semibold text-[#7B695F] tabular-nums">
+                                กลุ่ม {kid.group ?? '-'} · PIN {kid.pin}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold shrink-0 ${
+                              perm.reason === 'manual_allow'
+                                ? 'bg-[#1D4D73] text-white'
+                                : perm.reason === 'has_phone'
+                                ? 'bg-[#114A42] text-white'
+                                : 'bg-[#ECE4DC] text-[#6E5C52]'
+                            }`}
+                          >
+                            {perm.reason === 'manual_allow'
+                              ? lang === 'th'
+                                ? '🔓 พี่เลี้ยงอนุญาต'
+                                : '🔓 Mentor Allowed'
+                              : perm.reason === 'has_phone'
+                              ? lang === 'th'
+                                ? '🔓 มีมือถือ'
+                                : '🔓 Phone Owner'
+                              : lang === 'th'
+                              ? '🔒 ปิดล็อกอิน'
+                              : '🔒 Blocked'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleKidPhoneStatus(kid.id)}
+                            className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                              perm.hasPhone
+                                ? 'border-[#8AD9CA] bg-white text-[#114A42] hover:bg-[#E8FAF6]'
+                                : 'border-[#E2D6CA] bg-[#F4EFE9] text-[#7B695F] hover:bg-[#EAE1D8]'
+                            }`}
+                          >
+                            {perm.hasPhone
+                              ? lang === 'th'
+                                ? '📱 มีมือถือ'
+                                : '📱 Has Phone'
+                              : lang === 'th'
+                              ? '📵 ไม่มีมือถือ'
+                              : '📵 No Phone'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleKidManualLogin(kid.id)}
+                            className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                              perm.manuallyAllowed
+                                ? 'border-[#649ED2] bg-[#1D4D73] text-white hover:bg-[#163D5C]'
+                                : 'border-[#D5E4F2] bg-white text-[#1D4D73] hover:bg-[#EDF6FF]'
+                            }`}
+                          >
+                            {perm.manuallyAllowed
+                              ? lang === 'th'
+                                ? '✅ อนุญาตแล้ว'
+                                : '✅ Allowed'
+                              : lang === 'th'
+                              ? '+ พี่เลี้ยงอนุญาต'
+                              : '+ Allow Name'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* 0. CREATOR DAILY SECRET CODE FOR KIDS WHEN STAFF ARE AWAY */}
       {(() => {
@@ -2168,55 +2462,28 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         </div>
       )}
 
-      {/* 2B. Staff Sudden Leave, Substitutes & Live/Future Time Duty Radar */}
-      <div className="no-print space-y-3">
-        <StaffLeavePanel
-          actorName="พี่กิ๊ก (Creator)"
-          members={state.members}
-          staffLeaves={staffLeaves}
-          now={now}
+      {/* 2B. New Staff Schedule, Clock In/Out, Night Watch & Leave System (Barnhem Nanny) */}
+      <div className="no-print">
+        <BarnhemNanny2027View
+          embedded
+          allowDirectAdmin={!readOnly}
+          readOnly={readOnly}
           lang={lang}
-          isPublicHolidayToday={state.settings.isPublicHolidayToday}
-          isLeadership
-          onSubmitLeave={onSubmitStaffLeave}
-          onUpdateLeaveSubstitute={onUpdateLeaveSubstitute}
-          onAcknowledgeLeave={onAcknowledgeLeave}
-          onCancelLeave={onCancelLeave}
+          now={now}
+          cloudUser={cloudUser}
+          onToggleLang={() => {}}
           onShowAlert={onShowAlert}
+          onBackHome={() => {}}
           collapsed={Boolean(hiddenSections.staffLeave)}
           onToggleCollapse={() => toggleSection('staffLeave')}
+          onOpenFullScreen={onOpenNanny2027}
+          orgName={orgName}
+          returnHomePhotos={state.returnHomePhotos ?? []}
+          returnHomeDriveUrl={state.settings.returnHomeDriveUrl}
+          syncWebhookUrl={state.settings.syncWebhookUrl}
+          onSaveReturnHomePhoto={onSaveReturnHomePhoto}
+          onDeleteReturnHomePhoto={onDeleteReturnHomePhoto}
         />
-        {!hiddenSections.staffLeave && (
-          <div className="rounded-[24px] border-2 border-[#C4DCF0] bg-[#FFFDF9] p-4 pastel-shadow space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs sm:text-sm font-extrabold text-[#1E445C]">
-                🕒 {lang === 'th' ? 'เรดาร์เช็คผู้เข้าเวร ณ วันที่/เวลาที่ต้องการ & ตารางกะพี่เลี้ยง' : 'Future Date-Time Duty Radar & Full Shift Roster'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowRosterRadar((v) => !v)}
-                className="rounded-xl border border-[#A7D3EC] bg-[#DCEEF8] hover:bg-[#C6E2F3] px-3 py-1.5 text-xs font-bold text-[#1E445C] cursor-pointer"
-              >
-                {showRosterRadar
-                  ? lang === 'th'
-                    ? 'ซ่อนเรดาร์เวลา ▴'
-                    : 'Hide Time Radar ▴'
-                  : lang === 'th'
-                  ? 'เปิดเรดาร์เช็คเวรตามเวลา ▾'
-                  : 'Open Time Duty Radar ▾'}
-              </button>
-            </div>
-            {showRosterRadar && (
-              <StaffRosterPanel
-                now={now}
-                lang={lang}
-                isPublicHolidayToday={state.settings.isPublicHolidayToday}
-                staffLeaves={staffLeaves}
-                compactHeader
-              />
-            )}
-          </div>
-        )}
       </div>
 
       {/* 2C. Platform Sign-Up & Organization Approval Console (Temporarily Disabled) */}
@@ -2486,17 +2753,346 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         onToggleCollapse={() => toggleSection('qr')}
       />
 
-      {/* 6. Settings, Passwords, Backup & Holiday / Festival */}
+      {/* 6. Settings, Passwords, Backup & Supabase / Google Drive / Sheets Sync */}
       <section className="no-print rounded-[28px] border-2 border-[#D4F0F0] bg-[#FFFDF9] p-5 pastel-shadow space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold text-[#3D322C]">
-            ⚙️ {lang === 'th' ? 'ตั้งค่ารหัสผ่าน การสำรองข้อมูล & เชื่อมต่อ Google Drive / Sheets' : 'Passwords, Backup & Sync Settings'}
+            ⚙️ {lang === 'th' ? 'ตั้งค่า & เชื่อมต่อฐานข้อมูล Supabase / Google Drive / Sheets' : 'Settings, Supabase & Backup Sync'}
           </h3>
           {renderSectionToggleButton('settings', 'bg-[#D4F0F0] hover:bg-[#B8E5E1] border-[#8AD9CA] text-[#114A42]')}
         </div>
 
         {!hiddenSections.settings && (
           <>
+            {/* Dedicated Supabase Real-Time Database Connection Card inside Creator Settings */}
+            {(() => {
+              const supabaseReady = isSupabaseConfigured();
+              const configErr = getSupabaseConfigError(lang);
+              const useOwnStorage = Boolean(state.settings.useOwnStorageOnly);
+              const allowedSupabaseEmails = Array.from(
+                new Set([
+                  MASTER_ADMIN_EMAIL.toLowerCase(),
+                  ...(state.settings.allowedEmails ?? [])
+                    .map((e) => e.trim().toLowerCase())
+                    .filter(Boolean),
+                ])
+              );
+              const isEmailAuthorized = Boolean(
+                cloudUser &&
+                  (isMasterAdminEmail(cloudUser.email) ||
+                    allowedSupabaseEmails.includes((cloudUser.email ?? '').trim().toLowerCase()))
+              );
+              const lastSyncTimeLabel = state.lastSyncedAt
+                ? new Date(state.lastSyncedAt).toLocaleTimeString(
+                    lang === 'th' ? 'th-TH' : 'en-US',
+                    { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+                  )
+                : null;
+
+              return (
+                <div className="rounded-2xl border-2 border-[#A7D3EC] bg-[#F3FAFE] p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-extrabold text-[#1E445C]">
+                          🗄️ {lang === 'th' ? 'เชื่อมต่อฐานข้อมูล Supabase (Real-time Cloud)' : 'Supabase Real-Time Database Connection'}
+                        </span>
+                        <span
+                          className={`rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${
+                            !supabaseReady
+                              ? 'border-[#EE9CAF] bg-[#FFE8ED] text-[#8B1D36]'
+                              : useOwnStorage
+                              ? 'border-[#E7CD66] bg-[#FFF8D6] text-[#6E5108]'
+                              : cloudUser && isEmailAuthorized
+                              ? 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
+                              : cloudUser && !isEmailAuthorized
+                              ? 'border-[#EE9CAF] bg-[#FFE8ED] text-[#8B1D36]'
+                              : 'border-[#E7CD66] bg-[#FFF8D6] text-[#6E5108]'
+                          }`}
+                        >
+                          {!supabaseReady
+                            ? lang === 'th'
+                              ? '⚠️ รอตั้งค่า Secret'
+                              : 'Secret Missing'
+                            : useOwnStorage
+                            ? lang === 'th'
+                              ? '💾 ปิดซิงค์คลาวด์ชั่วคราว'
+                              : 'Local Mode'
+                            : cloudUser && isEmailAuthorized
+                            ? lang === 'th'
+                              ? '🟢 เชื่อมต่อ Supabase แล้ว'
+                              : 'Connected'
+                            : cloudUser && !isEmailAuthorized
+                            ? lang === 'th'
+                              ? '🔒 อีเมลยังไม่มีสิทธิ์'
+                              : 'Email Not Allowed'
+                            : lang === 'th'
+                            ? '🟡 ยังไม่ได้เชื่อมต่อ'
+                            : 'Not Connected'}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-[#345972] space-y-0.5">
+                        <div className="break-all">
+                          <span className="font-bold">Project URL:</span> {SUPABASE_URL}
+                        </div>
+                        {cloudUser ? (
+                          <div>
+                            <span className="font-bold">
+                              {lang === 'th' ? 'บัญชีที่เชื่อมต่อ:' : 'Connected Account:'}
+                            </span>{' '}
+                            {cloudUser.email || cloudUser.id}
+                            {lastSyncTimeLabel && (
+                              <span className="ml-2 text-[#4E748D] tabular-nums">
+                                · {lang === 'th' ? `ซิงค์ล่าสุด ${lastSyncTimeLabel}` : `Synced ${lastSyncTimeLabel}`}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div>
+                            {lang === 'th'
+                              ? `กดปุ่ม "เชื่อมต่อ Google (Supabase)" เพื่อซิงค์ข้อมูลโปรไฟล์น้อง ดาว และวันเกิดแบบเรียลไทม์ (แนะนำบัญชี ${MASTER_ADMIN_EMAIL})`
+                              : `Click "Connect Google (Supabase)" to enable real-time sync (recommended: ${MASTER_ADMIN_EMAIL}).`}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {!cloudUser ? (
+                        <button
+                          type="button"
+                          disabled={supabaseConnectBusy || !supabaseReady}
+                          onClick={async () => {
+                            setSupabaseConnectBusy(true);
+                            try {
+                              await signInWithGoogleCloud();
+                            } catch (err) {
+                              onShowAlert({
+                                icon: '⚠️',
+                                title:
+                                  lang === 'th'
+                                    ? 'เชื่อมต่อ Supabase ไม่สำเร็จ'
+                                    : 'Supabase Sign-In Failed',
+                                message: err instanceof Error ? err.message : String(err),
+                                tone: 'pink',
+                              });
+                            } finally {
+                              setSupabaseConnectBusy(false);
+                            }
+                          }}
+                          className="min-h-[42px] rounded-xl bg-[#1E445C] hover:bg-[#153346] text-white px-4 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          {supabaseConnectBusy
+                            ? lang === 'th'
+                              ? 'กำลังเชื่อมต่อ...'
+                              : 'Connecting...'
+                            : lang === 'th'
+                            ? '☁️ เชื่อมต่อ Google (Supabase)'
+                            : '☁️ Connect Google (Supabase)'}
+                        </button>
+                      ) : (
+                        <>
+                          {!useOwnStorage && isEmailAuthorized && onPullFromCloud && (
+                            <button
+                              type="button"
+                              disabled={cloudSyncing}
+                              onClick={() => void onPullFromCloud()}
+                              className="min-h-[40px] rounded-xl bg-white hover:bg-[#E6F4FC] border border-[#96CBE9] px-3 py-1.5 text-xs font-extrabold text-[#1E445C] cursor-pointer disabled:opacity-60"
+                            >
+                              ⬇️ {lang === 'th' ? 'ดึงข้อมูลจาก Supabase' : 'Pull from Supabase'}
+                            </button>
+                          )}
+                          {!useOwnStorage && isEmailAuthorized && !readOnly && (
+                            <button
+                              type="button"
+                              disabled={cloudSyncing}
+                              onClick={() => void onForceSeedCloud()}
+                              className="min-h-[40px] rounded-xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-3 py-1.5 text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                            >
+                              ⬆️ {lang === 'th' ? 'บันทึกข้อมูลขึ้น Supabase' : 'Push to Supabase'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={supabaseTesting}
+                            onClick={async () => {
+                              setSupabaseTesting(true);
+                              try {
+                                const res = await testSupabaseConnection();
+                                setSupabaseTestResult({
+                                  ok: res.ok,
+                                  message: lang === 'th' ? res.detailTh : res.detailEn,
+                                });
+                              } finally {
+                                setSupabaseTesting(false);
+                              }
+                            }}
+                            className="min-h-[40px] rounded-xl bg-[#FFF5BA] hover:bg-[#FCEB8E] border border-[#E7CD66] px-3 py-1.5 text-xs font-extrabold text-[#3D322C] cursor-pointer disabled:opacity-60"
+                          >
+                            {supabaseTesting
+                              ? lang === 'th'
+                                ? 'กำลังทดสอบ...'
+                                : 'Testing...'
+                              : lang === 'th'
+                              ? '🧪 ทดสอบการเชื่อมต่อ'
+                              : '🧪 Test Connection'}
+                          </button>
+                          {!readOnly && isEmailAuthorized && (
+                            <button
+                              type="button"
+                              onClick={() => setShowSupabaseAllowlist((v) => !v)}
+                              className="min-h-[40px] rounded-xl bg-[#EAE4F2] hover:bg-[#DCD2EB] border border-[#CDBEE5] px-3 py-1.5 text-xs font-extrabold text-[#4B3573] cursor-pointer"
+                            >
+                              📧 {lang === 'th' ? `สิทธิ์อีเมล (${allowedSupabaseEmails.length})` : `Emails (${allowedSupabaseEmails.length})`}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void signOutCloud()}
+                            className="min-h-[40px] rounded-xl bg-[#FADADD] hover:bg-[#F3B7C0] px-3 py-1.5 text-xs font-extrabold text-[#7B2E3B] cursor-pointer"
+                          >
+                            {lang === 'th' ? 'ออกจากระบบ Supabase' : 'Disconnect'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {useOwnStorage && !readOnly && (
+                    <div className="rounded-xl border border-[#E7CD66] bg-[#FFFDF0] px-3 py-2 text-xs text-[#6E5108] flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        💾{' '}
+                        {lang === 'th'
+                          ? 'ตอนนี้ตั้งเป็นโหมดเก็บข้อมูลเฉพาะในเครื่อง (ปิดการซิงค์ Supabase ชั่วคราว)'
+                          : 'Currently set to Local Storage Only mode (Supabase sync paused).'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ useOwnStorageOnly: false })}
+                        className="rounded-lg bg-[#1E445C] hover:bg-[#153346] text-white px-3 py-1 text-xs font-extrabold cursor-pointer"
+                      >
+                        🔄 {lang === 'th' ? 'เปิดใช้งานซิงค์ Supabase' : 'Enable Supabase Sync'}
+                      </button>
+                    </div>
+                  )}
+
+                  {showSupabaseAllowlist && isEmailAuthorized && !readOnly && (
+                    <div className="rounded-xl border border-[#DFD3F2] bg-white p-3 space-y-2">
+                      <div className="text-xs font-bold text-[#4B3573]">
+                        📧{' '}
+                        {lang === 'th'
+                          ? 'รายชื่ออีเมล Google ที่อนุญาตให้เข้าถึงฐานข้อมูล Supabase (allowed_emails)'
+                          : 'Allowed Google Emails for Supabase (allowed_emails)'}
+                      </div>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const clean = newSupabaseEmail.trim().toLowerCase();
+                          if (!clean || !clean.includes('@')) {
+                            onShowAlert({
+                              icon: '⚠️',
+                              title: lang === 'th' ? 'รูปแบบอีเมลไม่ถูกต้อง' : 'Invalid Email',
+                              message:
+                                lang === 'th'
+                                  ? 'กรุณากรอกอีเมล Google ให้ถูกต้อง เช่น staff@gmail.com ค่ะ'
+                                  : 'Please enter a valid Google email.',
+                              tone: 'pink',
+                            });
+                            return;
+                          }
+                          if (!allowedSupabaseEmails.includes(clean)) {
+                            onUpdateSettings({
+                              allowedEmails: [...allowedSupabaseEmails, clean],
+                            });
+                          }
+                          setNewSupabaseEmail('');
+                        }}
+                        className="flex flex-wrap gap-2"
+                      >
+                        <input
+                          type="email"
+                          value={newSupabaseEmail}
+                          onChange={(e) => setNewSupabaseEmail(e.target.value)}
+                          placeholder={
+                            lang === 'th'
+                              ? 'เพิ่มอีเมล Google เช่น staff@gmail.com'
+                              : 'Add Google email...'
+                          }
+                          className="flex-1 min-w-[200px] rounded-xl border border-[#D4C5EA] bg-white px-3 py-1.5 text-xs text-[#3D322C]"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[36px] rounded-xl bg-[#4B3573] hover:bg-[#3A285B] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                        >
+                          ➕ {lang === 'th' ? 'เพิ่มสิทธิ์อีเมล' : 'Add Email'}
+                        </button>
+                      </form>
+                      <div className="flex flex-wrap gap-1.5">
+                        {allowedSupabaseEmails.map((email) => {
+                          const isOwner = email === MASTER_ADMIN_EMAIL.toLowerCase();
+                          return (
+                            <div
+                              key={email}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD3F2] bg-[#FAF7FE] px-2.5 py-1 text-[11px] font-semibold text-[#3D322C]"
+                            >
+                              <span>{email}</span>
+                              {isOwner ? (
+                                <span className="text-[10px] text-[#6E5C52]">
+                                  ({lang === 'th' ? 'บัญชีหลัก' : 'Owner'})
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateSettings({
+                                      allowedEmails: allowedSupabaseEmails.filter(
+                                        (item) => item !== email
+                                      ),
+                                    })
+                                  }
+                                  aria-label={`Remove ${email}`}
+                                  className="text-[#B91C1C] hover:text-[#7F1D1D] font-bold cursor-pointer px-1"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {supabaseTestResult && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                        supabaseTestResult.ok
+                          ? 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
+                          : 'border-[#EE9CAF] bg-[#FFE8ED] text-[#8B1D36]'
+                      }`}
+                    >
+                      {supabaseTestResult.ok ? '✅ ' : '⚠️ '}
+                      {supabaseTestResult.message}
+                    </div>
+                  )}
+
+                  {(cloudSyncError || configErr) && (
+                    <div className="rounded-xl border border-[#EE9CAF] bg-[#FFE8ED] px-3 py-2 text-xs text-[#8B1D36] space-y-1">
+                      <div className="font-bold">⚠️ {cloudSyncError || configErr}</div>
+                      {!supabaseReady && (
+                        <div className="text-[11px] text-[#7B2E3B]">
+                          {lang === 'th'
+                            ? 'วิธีตั้งค่า: เปิดเมนู Secrets (🔑) ของระบบแล้วเพิ่มชื่อ Secret ว่า EXTERNAL_SUPABASE_ANON_KEY พร้อมใส่ค่า anon/publishable key ของโปรเจกต์ Supabase ค่ะ'
+                            : 'Add EXTERNAL_SUPABASE_ANON_KEY in AI Studio Secrets panel to activate live Supabase sync.'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Per-Org Storage Mode & Free Space Optimization Banner */}
             <div className="rounded-2xl border-2 border-[#B9E8DF] bg-[#F2FCF9] p-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2837,10 +3433,12 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
       <CloudSyncBanner
         cloudUser={cloudUser}
         cloudSyncing={cloudSyncing}
+        cloudSyncError={cloudSyncError}
         state={state}
         now={now}
         lang={lang}
         onForceSeedCloud={onForceSeedCloud}
+        onPullFromCloud={onPullFromCloud}
         onUpdateAllowedEmails={(nextEmails) => onUpdateSettings({ allowedEmails: nextEmails })}
         onShowAlert={onShowAlert}
         collapsed={Boolean(hiddenSections.cloud)}

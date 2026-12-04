@@ -861,13 +861,41 @@ export function createEmptyDaily(
   };
 }
 
+export const INITIAL_KID_BIRTHDAYS: Record<
+  string,
+  { birthDay: number; birthMonth: number; birthYear?: number }
+> = {
+  s1: { birthDay: 12, birthMonth: 10, birthYear: 2006 }, // เสือ: 12 ตุลาคม 2549
+  s2: { birthDay: 31, birthMonth: 3, birthYear: 2008 }, // โบว์: 31 มีนาคม 2551
+  s3: { birthDay: 31, birthMonth: 7, birthYear: 2008 }, // กวาง: 31 กรกฎาคม 2551
+  s4: { birthDay: 25, birthMonth: 8, birthYear: 2009 }, // แบงค์: 25 สิงหาคม 2552
+  s5: { birthDay: 20, birthMonth: 5, birthYear: 2011 }, // ใบเตย: 20 พฤษภาคม 2554
+  s6: { birthDay: 24, birthMonth: 11, birthYear: 2011 }, // ยิ้ม: 24 พฤศจิกายน 2554
+  s7: { birthDay: 25, birthMonth: 6, birthYear: 2012 }, // ฟ้า: 25 มิถุนายน 2555
+  s8: { birthDay: 27, birthMonth: 3, birthYear: 2013 }, // แตงโม: 27 มีนาคม 2556
+  s9: { birthDay: 28, birthMonth: 5, birthYear: 2013 }, // แน็ก: 28 พฤษภาคม 2556
+  s10: { birthDay: 3, birthMonth: 11, birthYear: 2013 }, // ฟา: 3 พฤศจิกายน 2556
+  j1: { birthDay: 14, birthMonth: 4, birthYear: 2014 }, // เก้า: 14 เมษายน 2557
+  j2: { birthDay: 13, birthMonth: 7, birthYear: 2014 }, // บาส: 13 กรกฎาคม 2557
+  j3: { birthDay: 23, birthMonth: 12, birthYear: 2015 }, // ลีโอ: 23 ธันวาคม 2558
+  j4: { birthDay: 8, birthMonth: 8, birthYear: 2020 }, // เพชร: 8 สิงหาคม 2563
+  j5: { birthDay: 12, birthMonth: 12 }, // หยก: 12 ธันวาคม (ไม่มีข้อมูลปีเกิด)
+};
+
 function makeMember(
   partial: Pick<Member, 'id' | 'role' | 'nickname' | 'fullName' | 'gender' | 'pin' | 'emoji'> & {
     group?: 1 | 2 | 3;
     stars?: number;
+    birthDay?: number;
+    birthMonth?: number;
+    birthYear?: number;
   }
 ): Member {
   const todayKey = new Date().toISOString().slice(0, 10);
+  const presetBirthday = INITIAL_KID_BIRTHDAYS[partial.id];
+  const birthDay = partial.birthDay ?? presetBirthday?.birthDay;
+  const birthMonth = partial.birthMonth ?? presetBirthday?.birthMonth;
+  const birthYear = partial.birthYear ?? presetBirthday?.birthYear;
   return {
     id: partial.id,
     role: partial.role,
@@ -944,6 +972,9 @@ function makeMember(
     },
     daily: createEmptyDaily(todayKey),
     starHistory: [],
+    ...(birthMonth ? { birthMonth } : {}),
+    ...(birthDay ? { birthDay } : {}),
+    ...(birthYear ? { birthYear } : {}),
   };
 }
 

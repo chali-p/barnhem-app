@@ -16,8 +16,10 @@ export type AppMode =
   | 'lost_found'
   | 'house_rules_guide'
   | 'staff_system_guide'
+  | 'evening_homework_duty'
   | 'shortcut_manual'
-  | 'mystery_board';
+  | 'mystery_board'
+  | 'nanny_2027';
 
 export type MemberRole = 'manager' | 'staff' | 'chef' | 'tutor' | 'kid' | 'creator_viewer';
 
@@ -324,6 +326,50 @@ export interface PetCompanionConfig {
   fedRewardCountToday?: number;
 }
 
+export type BirthdayCakeFlavor =
+  | 'strawberry'
+  | 'vanilla'
+  | 'chocolate'
+  | 'matcha'
+  | 'taro'
+  | 'rainbow';
+
+export type BirthdayCakeFrosting =
+  | 'cream'
+  | 'pink'
+  | 'sky'
+  | 'choco'
+  | 'lemon'
+  | 'lavender';
+
+export type BirthdayCakeTopping =
+  | 'berries'
+  | 'sprinkles'
+  | 'stars'
+  | 'hearts'
+  | 'choco_chips'
+  | 'cherry';
+
+export type BirthdayCakeCandleStyle =
+  | 'classic'
+  | 'pastel_stripes'
+  | 'star_candles';
+
+export type BirthdayCakePlateStyle = 'gold' | 'pink' | 'mint' | 'cream';
+
+export interface BirthdayCakeConfig {
+  flavor: BirthdayCakeFlavor;
+  frosting: BirthdayCakeFrosting;
+  topping: BirthdayCakeTopping;
+  candleStyle: BirthdayCakeCandleStyle;
+  candleCount: number;
+  candlesLit: boolean;
+  plateStyle: BirthdayCakePlateStyle;
+  bannerEmoji: string;
+  customMessage: string;
+  updatedDateKey?: string;
+}
+
 export interface Member {
   id: string;
   role: MemberRole;
@@ -355,6 +401,10 @@ export interface Member {
   teamStarLedger?: KidTeamStarLedger;
   linkedEmail?: string;
   emailLoginBonusClaimed?: boolean;
+  birthMonth?: number; // 1..12
+  birthDay?: number; // 1..31
+  birthYear?: number; // Optional AD year
+  birthdayCake?: BirthdayCakeConfig;
 }
 
 export interface SickReport {
@@ -697,6 +747,8 @@ export interface AppSettings {
   timedCommandSchedule?: Record<string, TimedScheduleSlot>;
   homeworkCurfewMins?: number;
   kidsWithoutPhoneIds?: string[];
+  allowPhoneKidsLogin?: boolean; // Default true: kids who own a phone can log into their profile via PIN/QR
+  allowedKidLoginIds?: string[]; // Additional kid IDs explicitly allowed by Creator/Staff to log in
   commandPermissions?: Record<string, CommandAccessRule>;
   customPenaltyPresets?: string[];
   weekendLatePenaltyPreset?: 'weekend_late_no_phone_no_711' | 'weekend_late_no_freeday_no_711';

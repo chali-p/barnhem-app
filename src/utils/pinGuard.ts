@@ -134,6 +134,7 @@ export const LOST_FOUND_PIN = '0006';
 export const HOUSE_RULES_GUIDE_PIN = '0007';
 export const TIMESTAMP_CAMERA_PIN = '0008';
 export const STAFF_SYSTEM_GUIDE_PIN = '0009';
+export const EVENING_HOMEWORK_DUTY_PIN = '9999';
 
 /**
  * Ensures 4-digit PINs never collide between kids, staff, chefs, tutors, managers, creator master PINs, or reserved viewer PINs.
@@ -214,6 +215,13 @@ export function findPinConflict(
     return {
       conflict: true,
       conflictOwnerLabel: 'รหัส 0009 (ตารางสรุปการทำงานของพี่เลี้ยงและระบบ)',
+    };
+  }
+
+  if (clean === EVENING_HOMEWORK_DUTY_PIN) {
+    return {
+      conflict: true,
+      conflictOwnerLabel: 'รหัส 9999 (ตารางเวรตรวจชุดนักเรียน & ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน)',
     };
   }
 

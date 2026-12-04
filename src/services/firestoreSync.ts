@@ -304,6 +304,14 @@ function serializeConfigDoc(
             .slice(0, 100),
         }
       : {}),
+    allowPhoneKidsLogin: settings.allowPhoneKidsLogin !== false,
+    ...(Array.isArray(settings.allowedKidLoginIds)
+      ? {
+          allowedKidLoginIds: settings.allowedKidLoginIds
+            .filter((x): x is string => typeof x === 'string')
+            .slice(0, 100),
+        }
+      : {}),
     ...(settings.commandPermissions && typeof settings.commandPermissions === 'object'
       ? {
           commandPermissions: stripUndefined(settings.commandPermissions),
@@ -911,6 +919,11 @@ function parseConfigSnapshot(
       kidsWithoutPhoneIds: Array.isArray(d.kidsWithoutPhoneIds)
         ? d.kidsWithoutPhoneIds.filter((x): x is string => typeof x === 'string').slice(0, 100)
         : undefined,
+      allowPhoneKidsLogin:
+        d.allowPhoneKidsLogin === undefined ? true : Boolean(d.allowPhoneKidsLogin),
+      allowedKidLoginIds: Array.isArray(d.allowedKidLoginIds)
+        ? d.allowedKidLoginIds.filter((x): x is string => typeof x === 'string').slice(0, 100)
+        : undefined,
       commandPermissions:
         d.commandPermissions &&
         typeof d.commandPermissions === 'object' &&
@@ -1324,6 +1337,11 @@ export function subscribeLinkedKidCloud(
                       : undefined,
                   kidsWithoutPhoneIds: Array.isArray(d.kidsWithoutPhoneIds)
                     ? d.kidsWithoutPhoneIds.filter((x): x is string => typeof x === 'string').slice(0, 100)
+                    : undefined,
+                  allowPhoneKidsLogin:
+                    d.allowPhoneKidsLogin === undefined ? true : Boolean(d.allowPhoneKidsLogin),
+                  allowedKidLoginIds: Array.isArray(d.allowedKidLoginIds)
+                    ? d.allowedKidLoginIds.filter((x): x is string => typeof x === 'string').slice(0, 100)
                     : undefined,
                   commandPermissions:
                     d.commandPermissions &&

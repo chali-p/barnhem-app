@@ -5,10 +5,15 @@ import {
   getStaffScheduleForDate,
 } from '../data/staffSchedule';
 import { CloudUser, signOutCloud } from '../supabase';
-import { isMasterAdminEmail, MASTER_ADMIN_EMAIL } from '../services/supabaseSync';
+import {
+  isMasterAdminEmail,
+  MASTER_ADMIN_EMAIL,
+  subscribeNanny2027Realtime,
+} from '../services/supabaseSync';
 import {
   Announcement,
   AppState,
+  BirthdayCakeConfig,
   CommandAccessRule,
   CustomQuickCommand,
   FestivalId,
@@ -24,12 +29,18 @@ import {
   TrashDutyDayEntry,
 } from '../types/barnhem';
 import {
+  computeAgeOnDate,
+  getBirthdayKidsOnDate,
+  getEffectiveBirthdayCake,
+} from '../utils/birthday';
+import {
   ActiveFestivalInfo,
   getActiveFestival,
   getNextUpcomingFestival,
 } from '../utils/festivalAndEvents';
 import { FestivalHomeTheme } from '../utils/festivalThemes';
 import {
+  canKidLoginFromHome,
   canKidUseCommand,
   compareLoginCommandsByTime,
   doesKidHavePhone,
@@ -47,6 +58,7 @@ import {
   getEffectiveHomeQuickActions,
   getEffectiveHomeworkCurfewMins,
   getEffectiveHomeworkPermissionWindow,
+  getKidLoginPermission,
   HomeQuickActionId,
   isCustomCommandActiveOnDate,
   isCustomCommandDoneForKid,
@@ -59,9 +71,16 @@ import {
   KioskResult,
   minsToHHMM,
 } from '../utils/expressKiosk';
+import {
+  getEffectiveDayScheduleForStaff,
+  getNanny2027OnDutyNow,
+  NANNY_SHIFT_DEFS,
+} from '../utils/nanny2027Logic';
+import { loadNanny2027State, normalizeNanny2027State } from '../utils/nanny2027Storage';
 import { isKidAwayOnDate } from '../utils/piggyBank';
 import {
   ACTIVITY_LOG_VIEWER_PIN,
+  EVENING_HOMEWORK_DUTY_PIN,
   HOUSE_RULES_GUIDE_PIN,
   KIDS_DUTY_ROSTER_PIN,
   KIDS_STAR_SUMMARY_PIN,
@@ -104,9 +123,10 @@ import { HouseRulesGuideView } from './HouseRulesGuideView';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
 import { PenaltyNoticeModal } from './PenaltyNoticeModal';
-import { StaffLeavePanel } from './StaffLeavePanel';
 import { StaffRosterPanel } from './StaffRosterPanel';
 import { TimestampCameraModal } from './TimestampCameraModal';
+import { BirthdayCakeSvg } from './BirthdayCakeSvg';
+import { BirthdayCakeDecoratorModal } from './BirthdayCakeDecoratorModal';
 
 export interface ThemeSwatchOption {
   id: PastelTheme;
@@ -143,8 +163,10 @@ interface MagicDoorViewProps {
       | 'lost_found'
       | 'house_rules_guide'
       | 'staff_system_guide'
+      | 'evening_homework_duty'
       | 'shortcut_manual'
       | 'mystery_board'
+      | 'nanny_2027'
   ) => void;
   onExpressKioskScan: (code: string) => KioskResult | null;
   onQuickGoToSchool: (kidId: string) => KioskResult | null;
@@ -272,7 +294,6 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   const [showOnlyEligibleKids, setShowOnlyEligibleKids] = useState(false);
   const [schoolBoardResult, setSchoolBoardResult] = useState<KioskResult | null>(null);
   const [pendingKid, setPendingKid] = useState<Member | null>(null);
-  const [quickActionsMenuOpen, setQuickActionsMenuOpen] = useState(false);
   const [pendingBoardUnlock, setPendingBoardUnlock] = useState<
     | null
     | { type: 'core'; actionId: HomeQuickActionId }
@@ -281,6 +302,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     | { type: 'manage_commands' }
   >(null);
   const [commandManagerMode, setCommandManagerMode] = useState<null | 'add_direct' | 'manager'>(null);
+  const [quickActionsMenuOpen, setQuickActionsMenuOpen] = useState(false);
   const [showCloudSync, setShowCloudSync] = useState(false);
   const [usefulInfoOpen, setUsefulInfoOpen] = useState(false);
   const [usefulInfoTab, setUsefulInfoTab] = useState<
@@ -307,12 +329,37 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   const [penaltyNoticePopup, setPenaltyNoticePopup] = useState<KioskPenaltyAlert | null>(null);
   const [timestampCamOpen, setTimestampCamOpen] = useState(false);
   const [festivalSwitcherOpen, setFestivalSwitcherOpen] = useState(false);
+  const [activeBirthdaySlideIdx, setActiveBirthdaySlideIdx] = useState(0);
+  const [birthdayPinPromptOpen, setBirthdayPinPromptOpen] = useState(false);
+  const [decoratingBirthdayKidId, setDecoratingBirthdayKidId] = useState<string | null>(null);
+  const [nanny2027State, setNanny2027State] = useState(() => loadNanny2027State());
   const cloudSyncSectionRef = useRef<HTMLDivElement | null>(null);
   const pinGuard = usePinGuard('magic_door');
   const staffBoardPinGuard = usePinGuard('magic_door_staff_board');
   const kidCmdPinGuard = usePinGuard('magic_door_kid_cmd');
   const homeStaffWorkPinGuard = usePinGuard('magic_door_staff_work');
   const trashPinGuard = usePinGuard('magic_door_trash');
+  const birthdayPinGuard = usePinGuard('magic_door_birthday');
+
+  useEffect(() => {
+    const syncLocal = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail === 'object') {
+        setNanny2027State(normalizeNanny2027State(detail));
+      } else {
+        setNanny2027State(loadNanny2027State());
+      }
+    };
+    window.addEventListener('barnhem-nanny2027-updated', syncLocal);
+    const unsub = subscribeNanny2027Realtime(
+      (payload) => setNanny2027State(normalizeNanny2027State(payload)),
+      () => {}
+    );
+    return () => {
+      window.removeEventListener('barnhem-nanny2027-updated', syncLocal);
+      unsub();
+    };
+  }, []);
 
   const allowedCloudEmails = Array.from(
     new Set([
@@ -339,6 +386,16 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   };
 
   const kids = members.filter((m) => m.role === 'kid');
+  const todayBirthdayKids = useMemo(
+    () => getBirthdayKidsOnDate(kids, now),
+    [kids, now]
+  );
+  const safeBirthdaySlideIdx =
+    todayBirthdayKids.length > 0 ? activeBirthdaySlideIdx % todayBirthdayKids.length : 0;
+  const activeBirthdayKid = todayBirthdayKids[safeBirthdaySlideIdx] ?? null;
+  const decoratingBirthdayKid = decoratingBirthdayKidId
+    ? todayBirthdayKids.find((k) => k.id === decoratingBirthdayKidId) ?? null
+    : null;
   const staffPins = useMemo(
     () =>
       Array.from(
@@ -465,15 +522,19 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     () => staffWorkTasks.filter((t) => !t.taskCompleted).length,
     [staffWorkTasks]
   );
-  const urgentStaffTaskCount = useMemo(
-    () => staffWorkTasks.filter((t) => !t.taskCompleted && t.priority === 'urgent').length,
-    [staffWorkTasks]
-  );
   const openHomeLostCount = useMemo(
     () => appState.lostFoundItems.filter((i) => i.status !== 'claimed').length,
     [appState.lostFoundItems]
   );
   const todayStaffRow = useMemo(() => getStaffScheduleForDate(now), [now]);
+  const nannyLiveNow = useMemo(
+    () => getNanny2027OnDutyNow(nanny2027State, now),
+    [nanny2027State, now]
+  );
+  const nannyTodaySchedule = useMemo(
+    () => getEffectiveDayScheduleForStaff(nanny2027State, nannyLiveNow.effectiveDateKey),
+    [nanny2027State, nannyLiveNow.effectiveDateKey]
+  );
   const todayCoverage = useMemo(
     () =>
       getShiftCoverageAtDateTime(
@@ -605,44 +666,47 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   }, [kids, schoolBoardGroup, schoolBoardSearch]);
   const laundry = getLaundryQueueInfo(now, lang);
 
-  type PinLoginOutcome = 'logged_in' | 'staff_only_kid_blocked' | 'not_found';
+  type PinLoginOutcome =
+    | { status: 'logged_in' }
+    | { status: 'kid_login_not_allowed'; kid: Member }
+    | { status: 'not_found' };
 
   const resolvePinLogin = (pin: string): PinLoginOutcome => {
-    if (pinGuard.isLocked) return 'not_found';
+    if (pinGuard.isLocked) return { status: 'not_found' };
     if (pin === ACTIVITY_LOG_VIEWER_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('activity_log');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === KIDS_STAR_SUMMARY_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('star_summary');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === KIDS_DUTY_ROSTER_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('duty_roster');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === SECRET_VOTE_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('secret_vote');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === SUPPLY_REQUEST_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('supply_request');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === LOST_FOUND_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('lost_found');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === HOUSE_RULES_GUIDE_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('house_rules_guide');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === TIMESTAMP_CAMERA_PIN) {
       setQuickInput('');
@@ -659,45 +723,58 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
               : 'Creator has not enabled Selfie Check-In (0008) yet. Ask Creator to turn it ON in Creator Mode.',
           tone: 'pink',
         });
-        return 'logged_in';
+        return { status: 'logged_in' };
       }
       pinGuard.recordSuccess();
       setTimestampCamOpen(true);
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === SHORTCUT_MANUAL_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('shortcut_manual');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     if (pin === STAFF_SYSTEM_GUIDE_PIN) {
       pinGuard.recordSuccess();
       onAutoLoginRole('staff_system_guide');
-      return 'logged_in';
+      return { status: 'logged_in' };
+    }
+    if (pin === EVENING_HOMEWORK_DUTY_PIN) {
+      pinGuard.recordSuccess();
+      onAutoLoginRole('evening_homework_duty');
+      return { status: 'logged_in' };
     }
     if (creatorPins.includes(pin)) {
       pinGuard.recordSuccess();
       onAutoLoginRole('creator');
-      return 'logged_in';
+      return { status: 'logged_in' };
     }
     const matchedMember = members.find((m) => m.pin === pin);
     if (!matchedMember) {
       if (pin === '4512' && !members.some((m) => m.role === 'creator_viewer')) {
         pinGuard.recordSuccess();
         onAutoLoginRole('creator_viewer');
-        return 'logged_in';
+        return { status: 'logged_in' };
       }
-      return 'not_found';
+      return { status: 'not_found' };
     }
     if (matchedMember.role === 'kid') {
-      return 'staff_only_kid_blocked';
+      const loginPerm = getKidLoginPermission(matchedMember.id, appState.settings);
+      if (loginPerm.allowed) {
+        pinGuard.recordSuccess();
+        onSelectKid(matchedMember.id);
+        return { status: 'logged_in' };
+      }
+      return { status: 'kid_login_not_allowed', kid: matchedMember };
     }
     pinGuard.recordSuccess();
     onAutoLoginRole(matchedMember);
-    return 'logged_in';
+    return { status: 'logged_in' };
   };
 
-  const showTopPinRejectedAlert = (outcome: 'staff_only_kid_blocked' | 'not_found') => {
+  const showTopPinRejectedAlert = (
+    outcome: Exclude<PinLoginOutcome, { status: 'logged_in' }>
+  ) => {
     const res = pinGuard.recordFailure();
     setQuickInput('');
     if (res.lockedNow) {
@@ -709,17 +786,18 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
       });
       return;
     }
-    if (outcome === 'staff_only_kid_blocked') {
+    if (outcome.status === 'kid_login_not_allowed') {
+      const blockedKid = outcome.kid;
       onShowAlert({
-        icon: '👩‍🏫',
+        icon: '📱🔒',
         title:
           lang === 'th'
-            ? 'ช่องนี้สงวนสิทธิ์สำหรับพนักงานเท่านั้นค่ะ'
-            : 'Staff & Caregiver Login Only',
+            ? `น้อง${blockedKid.nickname} ยังไม่ได้รับสิทธิ์ล็อกอินค่ะ`
+            : `${blockedKid.nickname} Is Not Permitted to Sign In`,
         message: `${
           lang === 'th'
-            ? 'ช่องกรอก PIN 4 หลักนี้สงวนไว้สำหรับพนักงานและผู้ดูแลทุกคนค่ะ\nน้องๆ กดใช้งานได้ผ่านปุ่ม "📋 คำสั่งเช็คชื่อ & คีย์ลัด" หรือกรอกรหัสลัด 4 หลักได้เลยค่ะ'
-            : 'This 4-digit PIN login is reserved for staff & caregivers. Kids can use Check-In Commands or 4-digit shortcut PINs.'
+            ? 'ระบบอนุญาตให้เข้าโปรไฟล์ได้เฉพาะ "เด็กที่มีโทรศัพท์มือถือ" หรือ "รายชื่อที่พี่เลี้ยง/ผู้สร้างเลือกอนุญาตในโหมดผู้สร้าง" เท่านั้นค่ะ\nน้องยังสามารถกด "ปุ่มคำสั่งรวม" บนหน้าแรกเพื่อบันทึกรายการ หรือใช้เมนู 0001–0009 ได้ตามปกติค่ะ'
+            : 'Profile login is limited to kids with a mobile phone or kids explicitly permitted by staff in Creator Mode. Kids can still record items via the Combined Command Button on Home.'
         }\n${formatPinAttemptsHint(res.attemptsRemaining, lang)}`,
         tone: 'pink',
       });
@@ -727,11 +805,11 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     }
     onShowAlert({
       icon: '🔐',
-      title: lang === 'th' ? 'ไม่พบรหัส PIN พนักงานนี้' : 'Staff PIN Not Found',
+      title: lang === 'th' ? 'ไม่พบรหัส PIN นี้ในระบบ' : 'PIN Not Found',
       message: `${
         lang === 'th'
-          ? 'กรุณาตรวจสอบรหัส PIN 4 หลักของพนักงาน/ผู้ดูแลอีกครั้งค่ะ'
-          : 'Please check your 4-digit staff PIN again.'
+          ? 'กรุณาตรวจสอบรหัส PIN 4 หลักอีกครั้งค่ะ'
+          : 'Please check your 4-digit PIN again.'
       }\n${formatPinAttemptsHint(res.attemptsRemaining, lang)}`,
       tone: 'pink',
     });
@@ -763,7 +841,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
         return;
       }
       const outcome = resolvePinLogin(code);
-      if (outcome === 'logged_in') {
+      if (outcome.status === 'logged_in') {
         setQuickInput('');
         return;
       }
@@ -776,8 +854,8 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
       title: lang === 'th' ? 'กรุณากรอกรหัส PIN 4 หลัก' : '4-Digit PIN Required',
       message:
         lang === 'th'
-          ? 'กรุณาใส่เฉพาะรหัส PIN ตัวเลข 4 หลักของพนักงานค่ะ'
-          : 'Please enter a 4-digit numeric staff PIN.',
+          ? 'กรุณาใส่เฉพาะรหัส PIN ตัวเลข 4 หลักค่ะ'
+          : 'Please enter a 4-digit numeric PIN.',
       tone: 'pink',
     });
   };
@@ -790,16 +868,21 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     }
     const matchedById = kids.find((k) => k.id.toLowerCase() === code);
     if (matchedById) {
+      const loginPerm = getKidLoginPermission(matchedById.id, appState.settings);
+      if (loginPerm.allowed) {
+        setPendingKid(matchedById);
+        return;
+      }
       onShowAlert({
-        icon: '👩‍🏫',
+        icon: '📱🔒',
         title:
           lang === 'th'
-            ? 'ปิดการเข้าโปรไฟล์เด็กบนเครื่องรวมค่ะ'
-            : 'Kid Profile Login Disabled on Shared Device',
+            ? `น้อง${matchedById.nickname} ยังไม่ได้รับสิทธิ์ล็อกอินค่ะ`
+            : `${matchedById.nickname} Is Not Permitted to Sign In`,
         message:
           lang === 'th'
-            ? 'หน้านี้สงวนสิทธิ์เข้าสู่ระบบสำหรับพนักงานทุกคนเท่านั้นค่ะ น้องๆ ใช้ปุ่ม "📋 คำสั่งเช็คชื่อ & คีย์ลัด" หรือสแกนโหมด Kiosk ได้เลยค่ะ'
-            : 'Account login is reserved for staff on this shared kiosk. Kids can use Check-In Commands or Kiosk scan.',
+            ? 'ระบบอนุญาตให้เข้าโปรไฟล์ได้เฉพาะ "เด็กที่มีโทรศัพท์มือถือ" หรือ "รายชื่อที่พี่เลี้ยง/ผู้สร้างเลือกอนุญาตในโหมดผู้สร้าง" เท่านั้นค่ะ'
+            : 'Profile login is limited to kids with a mobile phone or kids explicitly permitted by staff in Creator Mode.',
         tone: 'pink',
       });
       return;
@@ -886,7 +969,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                       const trimmed = val.trim();
                       if (/^\d{4}$/.test(trimmed)) {
                         const outcome = resolvePinLogin(trimmed);
-                        if (outcome === 'logged_in') {
+                        if (outcome.status === 'logged_in') {
                           setQuickInput('');
                         } else {
                           showTopPinRejectedAlert(outcome);
@@ -898,9 +981,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                         ? lang === 'th'
                           ? `🔒 รอ ${pinGuard.remainingSec} วินาที...`
                           : `🔒 Wait ${pinGuard.remainingSec}s...`
-                        : lang === 'th'
-                        ? 'กรอกรหัส PIN พนักงาน 4 หลัก'
-                        : 'Enter Staff 4-digit PIN'
+                        : ''
                     }
                     className="flex-1 min-w-0 bg-transparent text-sm font-medium text-[#3D322C] placeholder:text-[#9B897E] focus:outline-none disabled:opacity-50"
                   />
@@ -913,12 +994,23 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                     {showPinText ? '🙈' : '👁️'}
                   </button>
                 </div>
-                <div className="text-[11px] text-[#7B695F] px-1">
-                  👩‍🏫{' '}
-                  {lang === 'th'
-                    ? 'สงวนสิทธิ์เข้าสู่ระบบสำหรับพนักงาน · พิมพ์ 0000 เพื่อเปิดคู่มือรวมรหัสลัด (0001–0009) ค่ะ'
-                    : 'Staff login only · Enter 0000 to open the Shortcut Manual (0001–0009)'}
-                </div>
+                {(() => {
+                  const permittedCount = kids.filter((k) =>
+                    canKidLoginFromHome(k, appState.settings)
+                  ).length;
+                  return (
+                    <div className="text-[11px] text-[#7B695F] px-1">
+                      {permittedCount > 0 ? '🗝️ ' : '👩‍🏫 '}
+                      {permittedCount > 0
+                        ? lang === 'th'
+                          ? `พนักงาน และน้องที่ได้รับสิทธิ์ล็อกอิน (${permittedCount}/${kids.length} คน · มีมือถือ/พี่เลี้ยงเลือก) ใส่ PIN 4 หลักได้ · พิมพ์ 0000 เปิดคู่มือรหัสลัดค่ะ`
+                          : `Staff & permitted kids (${permittedCount}/${kids.length} · phone owners or mentor-allowed) can sign in with 4-digit PIN · Enter 0000 for Shortcut Manual`
+                        : lang === 'th'
+                        ? 'สงวนสิทธิ์เข้าสู่ระบบสำหรับพนักงาน · พิมพ์ 0000 เพื่อเปิดคู่มือรวมรหัสลัด (0001–0009) ค่ะ'
+                        : 'Staff login only · Enter 0000 to open the Shortcut Manual (0001–0009)'}
+                    </div>
+                  );
+                })()}
               </div>
               {pinGuard.isLocked && (
                 <div className="rounded-xl border border-[#EE9CAF] bg-[#FFE8ED] px-3 py-1.5 text-xs font-bold text-[#8B1D36] tabular-nums">
@@ -952,60 +1044,42 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                 </button>
               </div>
 
-              {/* Single Unified Launcher Button for Timed + Custom Quick Commands */}
+              {/* Combined Command Center Launcher Button (Opens popup modal for all kids & staff) */}
               <button
                 type="button"
                 onClick={() => setQuickActionsMenuOpen(true)}
-                className={`min-h-[58px] w-full rounded-2xl border-2 px-5 py-3 text-sm sm:text-base font-extrabold flex items-center justify-between gap-2.5 transition-all cursor-pointer ${
+                className={`min-h-[52px] w-full rounded-2xl border-2 px-4 sm:px-5 py-2.5 text-sm font-extrabold flex items-center justify-between gap-2.5 transition-all cursor-pointer ${
                   openRoutineCount > 0
-                    ? 'border-[#49AD9A] bg-[#C5EFE6] hover:bg-[#B2E7DC] text-[#0B3B34] shadow-sm'
-                    : 'border-[#D1BFAE] bg-[#EBE2D7] hover:bg-[#E1D5C7] text-[#4E3F38]'
+                    ? 'border-[#49AD9A] bg-[#C5EFE6] hover:bg-[#B2E7DC] text-[#0B3B34] shadow-2xs'
+                    : 'border-[#D1BFAE] bg-[#F5EFE8] hover:bg-[#EBE2D7] text-[#4E3F38]'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  {openRoutineCount > 0 ? (
-                    <span
-                      className="relative flex h-3 w-3 shrink-0"
-                      aria-hidden="true"
-                    >
+                  {openRoutineCount > 0 && (
+                    <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-85" />
                       <span className="relative inline-flex rounded-full h-3 w-3 bg-[#059669]" />
                     </span>
-                  ) : null}
-                  <span className="text-lg sm:text-xl shrink-0">
-                    {openRoutineCount > 0 ? '📋' : '🔒'}
-                  </span>
+                  )}
+                  <span className="text-lg shrink-0">{openRoutineCount > 0 ? '📋' : '🧭'}</span>
                   <span className="truncate">
                     {openRoutineCount > 0
                       ? lang === 'th'
-                        ? `คำสั่งเช็คชื่อ & คีย์ลัด (${openRoutineCount}/${totalCommandCount} เปิดอยู่)`
-                        : `Quick Check-In & Shortcuts (${openRoutineCount}/${totalCommandCount} Open)`
+                        ? `ปุ่มคำสั่งรวม — กดบันทึกรายการ (${openRoutineCount}/${totalCommandCount} เปิดอยู่)`
+                        : `Combined Commands — Record Entry (${openRoutineCount}/${totalCommandCount} Open)`
                       : lang === 'th'
-                      ? `คำสั่งเช็คชื่อตามเวลา & คีย์ลัด (รวม ${totalCommandCount} คำสั่ง)`
-                      : `Timed Check-In & Shortcuts (${totalCommandCount})`}
+                      ? `ปุ่มคำสั่งรวม (${totalCommandCount} คำสั่ง)`
+                      : `Combined Commands (${totalCommandCount})`}
                   </span>
                 </span>
                 <span
                   className={`rounded-xl px-3 py-1 text-xs font-extrabold shrink-0 inline-flex items-center gap-1.5 ${
                     openRoutineCount > 0
                       ? 'bg-[#0F4C42] text-white'
-                      : 'bg-white/90 text-[#5E4E45] border border-[#D4C4B4]'
+                      : 'bg-white text-[#5E4E45] border border-[#D4C4B4]'
                   }`}
                 >
-                  {openRoutineCount > 0 && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#6EE7B7] animate-pulse" />
-                  )}
-                  {openRoutineCount > 0
-                    ? lang === 'th'
-                      ? 'เปิดระบบแล้ว ▾'
-                      : 'Open Now ▾'
-                    : totalOpenCount > 0
-                    ? lang === 'th'
-                      ? `เปิดเมนู (${totalOpenCount}) ▾`
-                      : `Menu (${totalOpenCount}) ▾`
-                    : lang === 'th'
-                    ? 'ตั้งค่า/+เพิ่ม ▾'
-                    : 'View / +Add ▾'}
+                  {lang === 'th' ? 'เปิดปุ่มคำสั่ง →' : 'Open →'}
                 </span>
               </button>
 
@@ -1086,66 +1160,184 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
               ) : null}
             </form>
 
-            {/* Right Column: Live Current Clock + Laundry Queue + Live Staff On-Duty Status */}
-            <div
-              className="rounded-[22px] border px-5 py-4 flex flex-col items-center justify-center text-center md:w-[290px] shrink-0"
-              style={{
-                backgroundColor: 'var(--theme-soft-bg)',
-                borderColor: 'var(--theme-border-alt)',
-              }}
-            >
-              <div className="text-xs font-medium text-[#7B695F]">
-                {lang === 'th' ? 'เวลาจริงปัจจุบัน' : 'Current Time'}
-              </div>
-              <div className="text-4xl sm:text-[42px] font-extrabold tracking-tight text-[#3D322C] tabular-nums leading-none my-2.5">
-                {formatDigitalClock(now)}
-              </div>
-              <div className="w-full space-y-2 mt-0.5">
-                <div
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-white border px-3 py-1.5 text-xs font-bold shadow-2xs"
-                  style={{
-                    borderColor: 'var(--theme-border)',
-                    color: 'var(--theme-accent-text)',
-                  }}
-                >
-                  <span>{laundry.emoji}</span>
-                  <span>{laundry.label}</span>
-                </div>
+            {/* Right Column: Birthday Cake All-Day Celebration OR Normal Clock + Laundry + Staff Status */}
+            {activeBirthdayKid ? (
+              (() => {
+                const effectiveCake = getEffectiveBirthdayCake(activeBirthdayKid, now);
+                const ageToday = computeAgeOnDate(activeBirthdayKid, now);
+                return (
+                  <div
+                    className="rounded-[22px] border-2 px-4 py-3.5 flex flex-col items-center justify-center text-center md:w-[290px] shrink-0 shadow-xs"
+                    style={{
+                      backgroundColor: '#FFF5F8',
+                      borderColor: '#F3B7C0',
+                    }}
+                  >
+                    <div className="inline-flex items-center gap-1 rounded-full bg-[#FFE4EC] border border-[#F3B7C0] px-2.5 py-0.5 text-[11px] font-extrabold text-[#8B1D36]">
+                      <span>🎂</span>
+                      <span>{lang === 'th' ? 'สุขสันต์วันเกิดวันนี้!' : 'Happy Birthday Today!'}</span>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHomeStaffWorkPinInput('');
-                    setHomeStaffWorkActor(null);
-                    setHomeStaffWorkTab('tasks');
-                    setHomeStaffWorkOpen(true);
-                  }}
-                  title={
-                    lang === 'th'
-                      ? todayCoverage.onDutyNowNames.length > 0
-                        ? `สถานะพี่เลี้ยงที่กำลังทำงานอยู่ (${todayCoverage.timeLabel} น.): ${todayCoverage.onDutyNowNames.join(', ')} — กดเพื่อดูรายละเอียดหรือแจ้งงาน`
-                        : 'สถานะพี่เลี้ยงที่กำลังทำงานอยู่ — กดเพื่อดูตารางเวรหรือแจ้งงาน'
-                      : `Staff on duty (${todayCoverage.timeLabel}): ${todayCoverage.onDutyNowNames.join(', ') || 'None'}`
-                  }
-                  className={`w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold leading-snug transition-colors cursor-pointer ${
-                    todayCoverage.onDutyNowNames.length === 0 || todayCoverage.alertsTh.length > 0
-                      ? 'border-[#EE9CAF] bg-[#FFF1F4] hover:bg-[#FFE3EA] text-[#8B1D36]'
-                      : 'border-[#B9E2DA] bg-[#F2FBF9] hover:bg-[#E1F6F1] text-[#114A42]'
-                  }`}
-                >
-                  <span className="shrink-0">👩‍🏫</span>
-                  <span className="text-center">
-                    {lang === 'th'
-                      ? todayCoverage.onDutyNowNames.length > 0
-                        ? `พี่เลี้ยงทำงานอยู่: ${todayCoverage.onDutyNowNames.join(', ')}`
-                        : 'สถานะพี่เลี้ยง: ไม่มีผู้เข้าเวรตอนนี้'
-                      : todayCoverage.onDutyNowNames.length > 0
-                      ? `On Duty: ${todayCoverage.onDutyNowNames.join(', ')}`
-                      : 'Staff Status: Off Duty'}
-                  </span>
-                </button>
+                    {todayBirthdayKids.length > 1 && (
+                      <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1">
+                        {todayBirthdayKids.map((bKid, idx) => {
+                          const isSelected = idx === safeBirthdaySlideIdx;
+                          return (
+                            <button
+                              key={bKid.id}
+                              type="button"
+                              onClick={() => setActiveBirthdaySlideIdx(idx)}
+                              className={`rounded-lg border px-2 py-0.5 text-[11px] font-extrabold cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-[#8B1D36] text-white border-[#8B1D36]'
+                                  : 'bg-white text-[#6E5C52] border-[#F3D8E0] hover:bg-[#FFF0F4]'
+                              }`}
+                            >
+                              {bKid.emoji} {bKid.nickname}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="mt-1.5 text-sm font-extrabold text-[#3D322C] flex items-center justify-center gap-1.5 flex-wrap">
+                      <span>{activeBirthdayKid.emoji}</span>
+                      <span>
+                        {lang === 'th'
+                          ? `น้อง${activeBirthdayKid.nickname}`
+                          : activeBirthdayKid.nickname}
+                      </span>
+                      {ageToday !== null && (
+                        <span className="rounded-md bg-[#FFF5BA] border border-[#E7CD66] px-1.5 py-0.5 text-[10px] font-extrabold text-[#6E5108] tabular-nums">
+                          {lang === 'th' ? `ครบ ${ageToday} ปี` : `Age ${ageToday}`}
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setBirthdayPinPromptOpen(true)}
+                      aria-label={
+                        lang === 'th'
+                          ? `กดที่เค้กวันเกิดของน้อง${activeBirthdayKid.nickname} เพื่อใส่รหัสผ่านตกแต่งเค้ก`
+                          : `Tap ${activeBirthdayKid.nickname}'s birthday cake to enter PIN and decorate`
+                      }
+                      className="mt-1.5 w-full rounded-2xl border border-[#F3D2DB] bg-[#FFFDF9] hover:bg-[#FFF8FA] hover:border-[#E594AA] px-2.5 py-2 transition-all cursor-pointer group focus:outline-none focus:ring-2 focus:ring-[#F3B7C0]"
+                    >
+                      <BirthdayCakeSvg
+                        cake={effectiveCake}
+                        sizeClass="w-36 h-28 sm:w-40 sm:h-32 mx-auto transition-transform group-hover:scale-[1.03]"
+                      />
+                      <div className="mt-1 text-xs font-extrabold text-[#7B2E3B] truncate">
+                        {effectiveCake.bannerEmoji} {effectiveCake.customMessage}
+                      </div>
+                      <div className="mt-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#FFE9F0] group-hover:bg-[#FFD8E5] px-2.5 py-1 text-[11px] font-extrabold text-[#8B1D36]">
+                        <span>🔑</span>
+                        <span>
+                          {lang === 'th'
+                            ? 'แตะที่เค้ก · ใส่ PIN ตกแต่งเค้ก'
+                            : 'Tap cake · Enter PIN to decorate'}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onAutoLoginRole('nanny_2027')}
+                      className="mt-2 w-full rounded-xl border border-[#ECC96B] bg-gradient-to-r from-[#FFF5B8] via-[#FFF9D6] to-[#FFECE8] hover:from-[#FFEF96] hover:via-[#FFF3B8] hover:to-[#FFE0DA] px-3 py-2 text-xs font-bold text-[#4A2E0B] leading-snug shadow-xs transition-colors cursor-pointer flex flex-col items-center justify-center text-center"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="shrink-0">🗓️</span>
+                        <span>Barnhem Nanny {nannyLiveNow.effectiveDateKey.slice(0, 4)}</span>
+                      </span>
+                      <span>
+                        {lang === 'th' ? 'ลงเวลาเข้าออกงาน' : 'Staff Clock In / Out'}
+                      </span>
+                      <span>
+                        {lang === 'th' ? 'และแจ้งวันลาพี่เลี้ยง' : '& Nanny Leave Request'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()
+            ) : (
+              <div
+                className="rounded-[22px] border px-5 py-4 flex flex-col items-center justify-center text-center md:w-[290px] shrink-0"
+                style={{
+                  backgroundColor: 'var(--theme-soft-bg)',
+                  borderColor: 'var(--theme-border-alt)',
+                }}
+              >
+                <div className="text-xs font-medium text-[#7B695F]">
+                  {lang === 'th' ? 'เวลาจริงปัจจุบัน' : 'Current Time'}
+                </div>
+                <div className="text-4xl sm:text-[42px] font-extrabold tracking-tight text-[#3D322C] tabular-nums leading-none my-2.5">
+                  {formatDigitalClock(now)}
+                </div>
+                <div className="w-full space-y-2 mt-0.5">
+                  <div
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-white border px-3 py-1.5 text-xs font-bold shadow-2xs"
+                    style={{
+                      borderColor: 'var(--theme-border)',
+                      color: 'var(--theme-accent-text)',
+                    }}
+                  >
+                    <span>{laundry.emoji}</span>
+                    <span>{laundry.label}</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHomeStaffWorkPinInput('');
+                      setHomeStaffWorkActor(null);
+                      setHomeStaffWorkTab('tasks');
+                      setHomeStaffWorkOpen(true);
+                    }}
+                    title={
+                      lang === 'th'
+                        ? nannyLiveNow.onDutyNamesTh.length > 0
+                          ? `สถานะพี่เลี้ยงที่กำลังทำงานอยู่ (${nannyLiveNow.effectiveHHMM} น.): ${nannyLiveNow.onDutyNamesTh.join(', ')} — กดเพื่อดูรายละเอียดหรือแจ้งงาน`
+                          : 'สถานะพี่เลี้ยงที่กำลังทำงานอยู่ — กดเพื่อดูตารางเวรหรือแจ้งงาน'
+                        : `Staff on duty (${nannyLiveNow.effectiveHHMM}): ${nannyLiveNow.onDutyNamesEn.join(', ') || 'None'}`
+                    }
+                    className={`w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold leading-snug transition-colors cursor-pointer ${
+                      nannyLiveNow.onDutyNamesTh.length === 0
+                        ? 'border-[#EE9CAF] bg-[#FFF1F4] hover:bg-[#FFE3EA] text-[#8B1D36]'
+                        : 'border-[#B9E2DA] bg-[#F2FBF9] hover:bg-[#E1F6F1] text-[#114A42]'
+                    }`}
+                  >
+                    <span className="shrink-0">👩‍🏫</span>
+                    <span className="text-center">
+                      {lang === 'th'
+                        ? nannyLiveNow.onDutyNamesTh.length > 0
+                          ? `พี่เลี้ยงทำงานอยู่: ${nannyLiveNow.onDutyNamesTh.join(', ')}`
+                          : 'สถานะพี่เลี้ยง: ไม่มีผู้เข้าเวรตอนนี้'
+                        : nannyLiveNow.onDutyNamesEn.length > 0
+                        ? `On Duty: ${nannyLiveNow.onDutyNamesEn.join(', ')}`
+                        : 'Staff Status: Off Duty'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onAutoLoginRole('nanny_2027')}
+                    className="w-full rounded-xl border border-[#ECC96B] bg-gradient-to-r from-[#FFF5B8] via-[#FFF9D6] to-[#FFECE8] hover:from-[#FFEF96] hover:via-[#FFF3B8] hover:to-[#FFE0DA] px-3 py-2 text-xs font-bold text-[#4A2E0B] leading-snug shadow-xs transition-colors cursor-pointer flex flex-col items-center justify-center text-center"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="shrink-0">🗓️</span>
+                      <span>Barnhem Nanny {nannyLiveNow.effectiveDateKey.slice(0, 4)}</span>
+                    </span>
+                    <span>
+                      {lang === 'th' ? 'ลงเวลาเข้าออกงาน' : 'Staff Clock In / Out'}
+                    </span>
+                    <span>
+                      {lang === 'th' ? 'และแจ้งวันลาพี่เลี้ยง' : '& Nanny Leave Request'}
+                    </span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Right Vertical Pastel Color & Festival Theme Switcher Strip */}
@@ -1693,79 +1885,57 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
         onExpressKioskScan={onExpressKioskScan}
       />
 
-      {/* Unified Timed + Custom Quick Shortcut Commands Menu Modal with '+' Add Button */}
+      {/* Combined Command Center Modal (Triggered via "ปุ่มคำสั่งรวม" on Home) */}
       {quickActionsMenuOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#3D322C]/45 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 bg-[#3D322C]/45 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
+          aria-label={lang === 'th' ? 'ปุ่มคำสั่งรวมทั้งหมด' : 'Combined Command Center'}
         >
-          <div className="w-full max-w-xl max-h-[92dvh] flex flex-col rounded-[24px] sm:rounded-[30px] border-4 border-[#B9E8DF] bg-[#FFFDF9] p-4 sm:p-6 pastel-shadow space-y-3.5 sm:space-y-4 overflow-hidden">
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#EFE6DC]">
-              <div className="min-w-0">
-                <h3 className="text-base sm:text-lg font-extrabold text-[#114A42] flex flex-wrap items-center gap-2">
+          <div className="w-full max-w-4xl max-h-[92dvh] flex flex-col rounded-[24px] sm:rounded-[32px] border-4 border-[#B9E8DF] bg-[#FFFDF9] p-4 sm:p-6 pastel-shadow overflow-y-auto space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2.5 pb-3 border-b border-[#EFE6DC]">
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-base sm:text-lg font-extrabold text-[#114A42] flex flex-wrap items-center gap-2">
                   <span>📋</span>
                   <span>
                     {lang === 'th'
-                      ? `รวมคำสั่งเช็คชื่อ & คีย์ลัด (${totalCommandCount} คำสั่ง)`
-                      : `Check-In & Quick Shortcuts (${totalCommandCount})`}
+                      ? `ปุ่มคำสั่งรวม (${totalCommandCount} คำสั่ง)`
+                      : `Combined Command Center (${totalCommandCount})`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (commandManagerMode === 'add_direct') {
-                        setCommandManagerMode(null);
-                        return;
-                      }
-                      setPendingBoardUnlock({ type: 'add_custom' });
-                    }}
-                    title={lang === 'th' ? 'เพิ่มปุ่มคำสั่งใหม่' : 'Add New Command Button'}
-                    aria-label={lang === 'th' ? 'เพิ่มปุ่มคำสั่งใหม่' : 'Add Command Button'}
-                    className={`inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold cursor-pointer transition-transform active:scale-95 ${
-                      commandManagerMode === 'add_direct'
-                        ? 'border-[#114A42] bg-[#114A42] text-white'
-                        : 'border-[#7ED3C0] bg-[#E8FAF5] hover:bg-[#CEF3EA] text-[#0F4C42]'
+                  <span
+                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${
+                      now.getDay() === 6
+                        ? 'border-[#F4C2D7] bg-[#FFF0F6] text-[#8E1B4C]'
+                        : now.getDay() === 0 || isPublicHolidayToday
+                        ? 'border-[#EED08B] bg-[#FFF6DF] text-[#7A5411]'
+                        : 'border-[#BBDDF2] bg-[#E8F4FC] text-[#1F4E78]'
                     }`}
                   >
-                    <span className="text-sm leading-none font-black">+</span>
-                    <span>{lang === 'th' ? 'เพิ่มปุ่มคำสั่ง' : 'Add Button'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (commandManagerMode === 'manager') {
-                        setCommandManagerMode(null);
-                        return;
-                      }
-                      setPendingBoardUnlock({ type: 'manage_commands' });
-                    }}
-                    title={
-                      lang === 'th'
-                        ? 'ตั้งค่าปุ่มคำสั่ง เวลาเปิด-ปิด เส้นตาย บทลงโทษ และสิทธิ์น้องรายคน'
-                        : 'Configure command buttons, schedules, deadlines, penalties & eligible kids'
-                    }
-                    aria-label={lang === 'th' ? 'ตั้งค่าปุ่มคำสั่งทั้งหมด' : 'Manage Commands'}
-                    className={`inline-flex items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-xs font-extrabold cursor-pointer transition-transform active:scale-95 ${
-                      commandManagerMode === 'manager'
-                        ? 'border-[#3E2B63] bg-[#3E2B63] text-white'
-                        : 'border-[#C8B7EB] bg-[#F5F0FF] hover:bg-[#EAE1FA] text-[#3E2B63]'
-                    }`}
-                  >
-                    <span>🎛️</span>
-                    <span>{lang === 'th' ? 'ตั้งค่าปุ่มคำสั่ง' : 'Command Settings'}</span>
-                  </button>
-                </h3>
-                <p className="text-xs text-[#6E5C52] mt-0.5 tabular-nums">
+                    {now.getDay() === 6
+                      ? lang === 'th'
+                        ? '🎈 โซนวันเสาร์ Free Day'
+                        : '🎈 Saturday Free Day'
+                      : now.getDay() === 0 || isPublicHolidayToday
+                      ? lang === 'th'
+                        ? '☀️ โซนวันหยุด'
+                        : '☀️ Holiday Zone'
+                      : lang === 'th'
+                      ? '🏫 โซนวันไปโรงเรียน (จ–ศ)'
+                      : '🏫 School Day Zone'}
+                  </span>
+                </h2>
+                <p className="text-xs text-[#6E5C52] tabular-nums">
                   {lang === 'th'
-                    ? `ขณะนี้ ${formatDigitalClock(now)} น. · กด + เพิ่มปุ่มคำสั่ง หรือ 🎛️ ตั้งค่าปุ่มคำสั่ง${
-                        hiddenExpiredCount > 0 ? ` (ซ่อน ${hiddenExpiredCount} ปุ่มที่เลยเวลาปิดแล้ว)` : ''
+                    ? `ขณะนี้ ${formatDigitalClock(now)} น. · เปิดอยู่ ${totalOpenCount}/${totalCommandCount} ปุ่ม${
+                        hiddenExpiredCount > 0 ? ` · ซ่อน ${hiddenExpiredCount} ปุ่มที่หมดเวลาแล้ว` : ''
                       }`
-                    : `Time ${formatDigitalClock(now)} · + Add Button or 🎛️ Command Settings${
-                        hiddenExpiredCount > 0 ? ` (${hiddenExpiredCount} closed hidden)` : ''
+                    : `Time ${formatDigitalClock(now)} · ${totalOpenCount}/${totalCommandCount} open${
+                        hiddenExpiredCount > 0 ? ` · ${hiddenExpiredCount} closed hidden` : ''
                       }`}
                 </p>
                 {activeAwaySecretCode && (
-                  <div className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-[#F5F0FF] border border-[#C8B7EB] px-2 py-0.5 text-[11px] font-bold text-[#3E2B63]">
+                  <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F0FF] border border-[#C8B7EB] px-2.5 py-0.5 text-[11px] font-bold text-[#3E2B63]">
                     <span>🔑</span>
                     <span>
                       {lang === 'th'
@@ -1775,149 +1945,175 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setCommandManagerMode(null);
-                  setQuickActionsMenuOpen(false);
-                }}
-                className="min-h-[38px] min-w-[38px] rounded-full bg-[#FADADD] hover:bg-[#F7C7CD] text-[#3D322C] font-bold cursor-pointer shrink-0"
-                aria-label="Close"
-              >
-                ✕
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (commandManagerMode === 'add_direct') {
+                      setCommandManagerMode(null);
+                      return;
+                    }
+                    setPendingBoardUnlock({ type: 'add_custom' });
+                  }}
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                    commandManagerMode === 'add_direct'
+                      ? 'border-[#114A42] bg-[#114A42] text-white'
+                      : 'border-[#7ED3C0] bg-[#E8FAF5] hover:bg-[#CEF3EA] text-[#0F4C42]'
+                  }`}
+                >
+                  <span className="text-sm leading-none font-black">+</span>
+                  <span>{lang === 'th' ? 'เพิ่มปุ่มคำสั่ง' : 'Add Button'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (commandManagerMode === 'manager') {
+                      setCommandManagerMode(null);
+                      return;
+                    }
+                    setPendingBoardUnlock({ type: 'manage_commands' });
+                  }}
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold cursor-pointer transition-colors ${
+                    commandManagerMode === 'manager'
+                      ? 'border-[#3E2B63] bg-[#3E2B63] text-white'
+                      : 'border-[#C8B7EB] bg-[#F5F0FF] hover:bg-[#EAE1FA] text-[#3E2B63]'
+                  }`}
+                >
+                  <span>🎛️</span>
+                  <span>{lang === 'th' ? 'ตั้งค่าปุ่มคำสั่ง' : 'Command Settings'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCommandManagerMode(null);
+                    setQuickActionsMenuOpen(false);
+                  }}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-[#FADADD] hover:bg-[#F7C7CD] text-[#3D322C] font-bold cursor-pointer"
+                  aria-label="Close"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
-              {now.getDay() === 6 && <FridayBalloonBanner lang={lang} variant="menu" />}
+            {now.getDay() === 6 && <FridayBalloonBanner lang={lang} variant="menu" />}
 
-              {/* Unified Login Command Settings Card / Modal (Unlocked via Staff/Creator PIN) */}
-              {commandManagerMode === 'manager' && (
-                <LoginCommandsSettingsCard
-                  members={members}
-                  settings={appState.settings}
-                  lang={lang}
-                  onUpdateSettings={handleCommandSettingsUpdate}
-                  onShowAlert={onShowAlert}
-                  onClose={() => setCommandManagerMode(null)}
-                />
-              )}
-              {commandManagerMode === 'add_direct' && (
-                <LoginCommandsSettingsCard
-                  members={members}
-                  settings={appState.settings}
-                  lang={lang}
-                  initialCreateType="routine"
-                  directModalOnly
-                  onUpdateSettings={handleCommandSettingsUpdate}
-                  onShowAlert={onShowAlert}
-                  onClose={() => setCommandManagerMode(null)}
-                />
-              )}
+            {commandManagerMode === 'manager' && (
+              <LoginCommandsSettingsCard
+                members={members}
+                settings={appState.settings}
+                lang={lang}
+                onUpdateSettings={handleCommandSettingsUpdate}
+                onShowAlert={onShowAlert}
+                onClose={() => setCommandManagerMode(null)}
+              />
+            )}
+            {commandManagerMode === 'add_direct' && (
+              <LoginCommandsSettingsCard
+                members={members}
+                settings={appState.settings}
+                lang={lang}
+                initialCreateType="routine"
+                directModalOnly
+                onUpdateSettings={handleCommandSettingsUpdate}
+                onShowAlert={onShowAlert}
+                onClose={() => setCommandManagerMode(null)}
+              />
+            )}
 
-              {/* Unified Chronological Command Buttons (Sorted Earliest -> Latest) */}
-              <div className="space-y-2 pt-1">
-                <div className="text-xs font-extrabold text-[#6E5C52] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>
-                      ⏰{' '}
-                      {lang === 'th'
-                        ? `ปุ่มคำสั่งเรียงตามเวลา (${visibleUnifiedCommands.length} คำสั่ง)`
-                        : `Commands in Time Order (${visibleUnifiedCommands.length})`}
-                    </span>
-                    <span
-                      className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
-                        now.getDay() === 6
-                          ? 'border-[#F4C2D7] bg-[#FFF0F6] text-[#8E1B4C]'
-                          : now.getDay() === 0 || isPublicHolidayToday
-                          ? 'border-[#EED08B] bg-[#FFF6DF] text-[#7A5411]'
-                          : 'border-[#BBDDF2] bg-[#E8F4FC] text-[#1F4E78]'
-                      }`}
-                    >
-                      {now.getDay() === 6
-                        ? lang === 'th'
-                          ? '🎈 โซนวันเสาร์ Free Day (วันหยุด)'
-                          : '🎈 Saturday Free Day Zone'
-                        : now.getDay() === 0 || isPublicHolidayToday
-                        ? lang === 'th'
-                          ? '☀️ โซนวันหยุด (อาทิตย์ / นักขัตฤกษ์)'
-                          : '☀️ Holiday Zone'
-                        : lang === 'th'
-                        ? '🏫 โซนวันไปโรงเรียน (จ–ศ)'
-                        : '🏫 School Day Zone'}
-                    </span>
-                  </div>
-                  {visibleCustomCommands.length > 0 && (
-                    <span className="text-[11px] font-semibold text-[#6E5C52]">
-                      ⚡ {lang === 'th' ? `เพิ่มเอง ${visibleCustomCommands.length}/20` : `${visibleCustomCommands.length}/20 custom`}
-                    </span>
-                  )}
-                </div>
-                {visibleUnifiedCommands.length === 0 && (
-                  <div className="rounded-2xl border border-dashed border-[#DFD2C3] bg-[#FAF6F0] px-4 py-4 text-center text-xs font-semibold text-[#7B695F]">
-                    {lang === 'th'
-                      ? 'คำสั่งเช็คชื่อตามเวลาของวันนี้เลยเวลาปิดระบบหมดแล้วค่ะ (กด "🎛️ ตั้งค่าปุ่มคำสั่ง" เพื่อแก้ไขเวลาได้)'
-                      : 'All timed check-in buttons for today have passed their closing time.'}
-                  </div>
+            {/* Timed & Custom Check-In Command Buttons */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-[#5E4E45]">
+                <span>
+                  ⏰{' '}
+                  {lang === 'th'
+                    ? `ปุ่มเช็คชื่อ & กิจวัตรตามเวลา (${visibleUnifiedCommands.length} คำสั่ง)`
+                    : `Timed & Routine Check-In Commands (${visibleUnifiedCommands.length})`}
+                </span>
+                {visibleCustomCommands.length > 0 && (
+                  <span className="text-[11px] font-semibold text-[#6E5C52] tabular-nums">
+                    ⚡ {lang === 'th' ? `เพิ่มเอง ${visibleCustomCommands.length}/20` : `${visibleCustomCommands.length}/20 custom`}
+                  </span>
                 )}
-                {visibleUnifiedCommands.map((entry) => {
-                  if (entry.source === 'custom') {
-                    const cmd = entry.cmd;
-                    const isOpen = isCustomCommandOpenAt(cmd, now, appState.settings);
-                    const isPenaltyCmd = cmd.kind === 'penalty';
-                    const eligibleKids = kids.filter((k) => canKidUseCommand(cmd.id, k, appState.settings, now));
-                    const doneCount = eligibleKids.filter((k) => isCustomCommandDoneForKid(cmd, k, now)).length;
-                    const permSummary = getCommandPermissionSummary(cmd.id, kids, lang, appState.settings, now);
-                    const authMeta = getCommandAuthModeMeta(permSummary.authMode, lang);
-                    const dayBadge = cmd.daySchedule && cmd.daySchedule.scope !== 'all_days'
-                      ? formatCommandDayScheduleBadge(cmd.daySchedule, lang)
-                      : null;
-                    return (
-                      <button
-                        key={cmd.id}
-                        type="button"
-                        onClick={() => {
-                          if (!isOpen) {
-                            onShowAlert({
-                              icon: '🔒',
-                              title:
-                                lang === 'th'
-                                  ? `คำสั่ง "${cmd.titleTh}" ล็อกอยู่นอกเวลา`
-                                  : `"${cmd.titleEn}" Locked`,
-                              message:
-                                lang === 'th'
-                                  ? `เปิดให้กดช่วงเวลา ${formatCustomCommandWindow(cmd, lang)} ค่ะ`
-                                  : `Open during ${formatCustomCommandWindow(cmd, lang)}.`,
-                              tone: 'pink',
-                            });
-                            return;
-                          }
-                          setQuickActionsMenuOpen(false);
-                          if (permSummary.authMode === 'staff_pin') {
-                            setPendingBoardUnlock({ type: 'custom', cmdId: cmd.id });
-                          } else {
-                            openCommandBoardDirect({ type: 'custom', cmdId: cmd.id }, false);
-                          }
-                        }}
-                        aria-disabled={!isOpen}
-                        className={`w-full min-h-[72px] rounded-2xl border-2 px-4 sm:px-5 py-3.5 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+              </div>
+
+              {visibleUnifiedCommands.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#DFD2C3] bg-[#FAF6F0] px-4 py-4 text-center text-xs font-semibold text-[#7B695F]">
+                  {lang === 'th'
+                    ? 'คำสั่งเช็คชื่อตามเวลาของวันนี้เลยเวลาปิดระบบหมดแล้วค่ะ (กด "🎛️ ตั้งค่าปุ่มคำสั่ง" เพื่อแก้ไขเวลาได้)'
+                    : 'All timed check-in buttons for today have passed their closing time.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {visibleUnifiedCommands.map((entry) => {
+                    if (entry.source === 'custom') {
+                      const cmd = entry.cmd;
+                      const isOpen = isCustomCommandOpenAt(cmd, now, appState.settings);
+                      const isPenaltyCmd = cmd.kind === 'penalty';
+                      const eligibleKids = kids.filter((k) =>
+                        canKidUseCommand(cmd.id, k, appState.settings, now)
+                      );
+                      const doneCount = eligibleKids.filter((k) =>
+                        isCustomCommandDoneForKid(cmd, k, now)
+                      ).length;
+                      const permSummary = getCommandPermissionSummary(
+                        cmd.id,
+                        kids,
+                        lang,
+                        appState.settings,
+                        now
+                      );
+                      const authMeta = getCommandAuthModeMeta(permSummary.authMode, lang);
+                      const dayBadge =
+                        cmd.daySchedule && cmd.daySchedule.scope !== 'all_days'
+                          ? formatCommandDayScheduleBadge(cmd.daySchedule, lang)
+                          : null;
+                      return (
+                        <button
+                          key={cmd.id}
+                          type="button"
+                          onClick={() => {
+                            if (!isOpen) {
+                              onShowAlert({
+                                icon: '🔒',
+                                title:
+                                  lang === 'th'
+                                    ? `คำสั่ง "${cmd.titleTh}" ล็อกอยู่นอกเวลา`
+                                    : `"${cmd.titleEn}" Locked`,
+                                message:
+                                  lang === 'th'
+                                    ? `เปิดให้กดช่วงเวลา ${formatCustomCommandWindow(cmd, lang)} ค่ะ`
+                                    : `Open during ${formatCustomCommandWindow(cmd, lang)}.`,
+                                tone: 'pink',
+                              });
+                              return;
+                            }
+                            if (permSummary.authMode === 'staff_pin') {
+                              setPendingBoardUnlock({ type: 'custom', cmdId: cmd.id });
+                            } else {
+                              openCommandBoardDirect({ type: 'custom', cmdId: cmd.id }, false);
+                            }
+                          }}
+                          aria-disabled={!isOpen}
+                          className={`w-full min-h-[70px] rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
                             isOpen
                               ? isPenaltyCmd
                                 ? 'border-[#E89EB0] bg-[#FFE8EE] hover:bg-[#FFD8E2] text-[#7D1D36]'
                                 : 'border-[#49AD9A] bg-[#C5EFE6] hover:bg-[#B2E7DC] text-[#0B3B34]'
-                              : 'border-[#D4C4B4] bg-[#EBE2D7] hover:bg-[#E1D5C7] text-[#5E4E45] opacity-90'
+                              : 'border-[#D4C4B4] bg-[#F1EAE1] hover:bg-[#E7DDD1] text-[#5E4E45]'
                           }`}
                         >
-                          <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="flex items-center gap-3 min-w-0">
                             {isOpen && !isPenaltyCmd && (
-                              <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
+                              <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
                                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-85" />
-                                <span className="relative inline-flex rounded-full h-3 w-3 bg-[#059669]" />
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#059669]" />
                               </span>
                             )}
-                            <span className="text-2xl sm:text-3xl shrink-0">{isOpen ? cmd.emoji : '🔒'}</span>
+                            <span className="text-2xl shrink-0">{isOpen ? cmd.emoji : '🔒'}</span>
                             <div className="min-w-0">
-                              <div className="text-sm sm:text-base font-extrabold truncate flex items-center gap-1.5">
+                              <div className="text-sm font-extrabold flex flex-wrap items-center gap-1.5">
                                 <span className="truncate">{lang === 'th' ? cmd.titleTh : cmd.titleEn}</span>
                                 {isPenaltyCmd && (
                                   <span className="rounded-md bg-[#FFE2E8] border border-[#EE9CAF] px-1.5 py-0.5 text-[10px] font-extrabold text-[#8B1D36] shrink-0">
@@ -1925,7 +2121,9 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                                   </span>
                                 )}
                                 {dayBadge && (
-                                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${dayBadge.toneClass}`}>
+                                  <span
+                                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${dayBadge.toneClass}`}
+                                  >
                                     {dayBadge.icon} {dayBadge.label}
                                   </span>
                                 )}
@@ -1935,7 +2133,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs font-medium opacity-85 tabular-nums mt-0.5">
+                              <div className="text-[11px] font-medium opacity-85 tabular-nums mt-0.5 truncate">
                                 {cmd.alwaysOpen ? '⚡' : '⏰'} {formatCustomCommandWindow(cmd, lang)}
                                 {!isPenaltyCmd && cmd.starsDelta && cmd.starsDelta > 0
                                   ? ` · +${cmd.starsDelta} ⭐`
@@ -1945,12 +2143,12 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                             </div>
                           </div>
                           <span
-                            className={`rounded-xl px-3 py-1.5 text-xs font-extrabold shrink-0 tabular-nums ${
+                            className={`rounded-xl px-2.5 py-1.5 text-xs font-extrabold shrink-0 tabular-nums ${
                               isOpen
                                 ? isPenaltyCmd
                                   ? 'bg-[#8B1D36] text-white'
                                   : 'bg-[#114A42] text-white'
-                                : 'bg-white/90 text-[#8B796E] border border-[#E6DCD2]'
+                                : 'bg-white text-[#7B695F] border border-[#DFD4C8]'
                             }`}
                           >
                             {isOpen
@@ -1961,104 +2159,112 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                               ? 'ล็อกนอกเวลา'
                               : 'Locked'}
                           </span>
-                      </button>
-                    );
-                  }
+                        </button>
+                      );
+                    }
 
-                  const action = entry.action;
-                  const isOpen = isHomeActionOpenAt(action.id, now, appState.settings);
-                  const isPenaltyBtn = action.commandType === 'penalty';
-                  const eligibleKids = kids.filter((k) =>
-                    canKidUseCommand(action.id, k, appState.settings, now)
-                  );
-                  const doneCount = eligibleKids.filter((k) => isHomeActionDoneForKid(action.id, k)).length;
-                  const permSummary = getCommandPermissionSummary(action.id, kids, lang, appState.settings, now);
-                  const authMeta = getCommandAuthModeMeta(permSummary.authMode, lang);
-                  return (
-                    <button
-                      key={action.id}
-                      type="button"
-                      onClick={() => {
-                        if (!isOpen) {
-                          onShowAlert({
-                            icon: '🔒',
-                            title:
-                              lang === 'th'
-                                ? `คำสั่ง "${action.titleTh}" ล็อกอยู่นอกเวลา`
-                                : `"${action.titleEn}" Locked`,
-                            message:
-                              lang === 'th'
-                                ? `เปิดให้กดเฉพาะช่วงเวลา ${action.windowLabelTh} เท่านั้นค่ะ (ขณะนี้เวลา ${formatDigitalClock(now)} น.)`
-                                : `Only open during ${action.windowLabelEn} (currently ${formatDigitalClock(now)}).`,
-                            tone: 'pink',
-                          });
-                          return;
-                        }
-                        setQuickActionsMenuOpen(false);
-                        if (permSummary.authMode === 'staff_pin') {
-                          setPendingBoardUnlock({ type: 'core', actionId: action.id });
-                        } else {
-                          openCommandBoardDirect({ type: 'core', actionId: action.id }, false);
-                        }
-                      }}
-                      aria-disabled={!isOpen}
-                      className={`w-full min-h-[72px] rounded-2xl border-2 px-4 sm:px-5 py-3.5 sm:py-4 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                        isOpen
-                          ? isPenaltyBtn
-                            ? 'border-[#E89EB0] bg-[#FFE8EE] hover:bg-[#FFD8E2] text-[#7D1D36]'
-                            : 'border-[#49AD9A] bg-[#C5EFE6] hover:bg-[#B2E7DC] text-[#0B3B34]'
-                          : 'border-[#D4C4B4] bg-[#EBE2D7] hover:bg-[#E1D5C7] text-[#5E4E45] opacity-90'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        {isOpen && !isPenaltyBtn && (
-                          <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-85" />
-                            <span className="relative inline-flex rounded-full h-3 w-3 bg-[#059669]" />
-                          </span>
-                        )}
-                        <span className="text-2xl sm:text-3xl shrink-0">{isOpen ? action.emoji : '🔒'}</span>
-                        <div className="min-w-0">
-                          <div className="text-sm sm:text-base font-extrabold truncate flex items-center gap-1.5">
-                            <span className="truncate">{lang === 'th' ? action.titleTh : action.titleEn}</span>
-                            {isPenaltyBtn && (
-                              <span className="rounded-md bg-[#FFE2E8] border border-[#EE9CAF] px-1.5 py-0.5 text-[10px] font-extrabold text-[#8B1D36] shrink-0">
-                                {lang === 'th' ? 'บทลงโทษ' : 'Penalty'}
-                              </span>
-                            )}
-                            {permSummary.restricted && (
-                              <span className="rounded-md bg-[#FFF5E1] border border-[#ECC98B] px-1.5 py-0.5 text-[10px] font-bold text-[#7A5411] shrink-0">
-                                {permSummary.badge}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs font-medium opacity-85 tabular-nums mt-0.5">
-                            ⏰ {lang === 'th' ? action.windowLabelTh : action.windowLabelEn} ·{' '}
-                            {authMeta.icon} {authMeta.shortLabel}
-                          </div>
-                        </div>
-                      </div>
-                      <span
-                        className={`rounded-xl px-3 py-1.5 text-xs font-extrabold shrink-0 tabular-nums ${
+                    const action = entry.action;
+                    const isOpen = isHomeActionOpenAt(action.id, now, appState.settings);
+                    const isPenaltyBtn = action.commandType === 'penalty';
+                    const eligibleKids = kids.filter((k) =>
+                      canKidUseCommand(action.id, k, appState.settings, now)
+                    );
+                    const doneCount = eligibleKids.filter((k) =>
+                      isHomeActionDoneForKid(action.id, k)
+                    ).length;
+                    const permSummary = getCommandPermissionSummary(
+                      action.id,
+                      kids,
+                      lang,
+                      appState.settings,
+                      now
+                    );
+                    const authMeta = getCommandAuthModeMeta(permSummary.authMode, lang);
+                    return (
+                      <button
+                        key={action.id}
+                        type="button"
+                        onClick={() => {
+                          if (!isOpen) {
+                            onShowAlert({
+                              icon: '🔒',
+                              title:
+                                lang === 'th'
+                                  ? `คำสั่ง "${action.titleTh}" ล็อกอยู่นอกเวลา`
+                                  : `"${action.titleEn}" Locked`,
+                              message:
+                                lang === 'th'
+                                  ? `เปิดให้กดเฉพาะช่วงเวลา ${action.windowLabelTh} เท่านั้นค่ะ (ขณะนี้เวลา ${formatDigitalClock(now)} น.)`
+                                  : `Only open during ${action.windowLabelEn} (currently ${formatDigitalClock(now)}).`,
+                              tone: 'pink',
+                            });
+                            return;
+                          }
+                          if (permSummary.authMode === 'staff_pin') {
+                            setPendingBoardUnlock({ type: 'core', actionId: action.id });
+                          } else {
+                            openCommandBoardDirect({ type: 'core', actionId: action.id }, false);
+                          }
+                        }}
+                        aria-disabled={!isOpen}
+                        className={`w-full min-h-[70px] rounded-2xl border-2 px-4 py-3 text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
                           isOpen
                             ? isPenaltyBtn
-                              ? 'bg-[#8B1D36] text-white'
-                              : 'bg-[#114A42] text-white'
-                            : 'bg-white/90 text-[#8B796E] border border-[#E6DCD2]'
+                              ? 'border-[#E89EB0] bg-[#FFE8EE] hover:bg-[#FFD8E2] text-[#7D1D36]'
+                              : 'border-[#49AD9A] bg-[#C5EFE6] hover:bg-[#B2E7DC] text-[#0B3B34]'
+                            : 'border-[#D4C4B4] bg-[#F1EAE1] hover:bg-[#E7DDD1] text-[#5E4E45]'
                         }`}
                       >
-                        {isOpen
-                          ? isPenaltyBtn
-                            ? `${authMeta.icon} ${lang === 'th' ? 'บันทึกโทษ' : 'Log'}`
-                            : `${authMeta.icon} ${doneCount}/${eligibleKids.length}`
-                          : lang === 'th'
-                          ? 'ล็อกนอกเวลา'
-                          : 'Locked'}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <div className="flex items-center gap-3 min-w-0">
+                          {isOpen && !isPenaltyBtn && (
+                            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-85" />
+                              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#059669]" />
+                            </span>
+                          )}
+                          <span className="text-2xl shrink-0">{isOpen ? action.emoji : '🔒'}</span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold flex flex-wrap items-center gap-1.5">
+                              <span className="truncate">{lang === 'th' ? action.titleTh : action.titleEn}</span>
+                              {isPenaltyBtn && (
+                                <span className="rounded-md bg-[#FFE2E8] border border-[#EE9CAF] px-1.5 py-0.5 text-[10px] font-extrabold text-[#8B1D36] shrink-0">
+                                  {lang === 'th' ? 'บทลงโทษ' : 'Penalty'}
+                                </span>
+                              )}
+                              {permSummary.restricted && (
+                                <span className="rounded-md bg-[#FFF5E1] border border-[#ECC98B] px-1.5 py-0.5 text-[10px] font-bold text-[#7A5411] shrink-0">
+                                  {permSummary.badge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-medium opacity-85 tabular-nums mt-0.5 truncate">
+                              ⏰ {lang === 'th' ? action.windowLabelTh : action.windowLabelEn} ·{' '}
+                              {authMeta.icon} {authMeta.shortLabel}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded-xl px-2.5 py-1.5 text-xs font-extrabold shrink-0 tabular-nums ${
+                            isOpen
+                              ? isPenaltyBtn
+                                ? 'bg-[#8B1D36] text-white'
+                                : 'bg-[#114A42] text-white'
+                              : 'bg-white text-[#7B695F] border border-[#DFD4C8]'
+                          }`}
+                        >
+                          {isOpen
+                            ? isPenaltyBtn
+                              ? `${authMeta.icon} ${lang === 'th' ? 'บันทึกโทษ' : 'Log'}`
+                              : `${authMeta.icon} ${doneCount}/${eligibleKids.length}`
+                            : lang === 'th'
+                            ? 'ล็อกนอกเวลา'
+                            : 'Locked'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -3466,48 +3672,46 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                 <div className="rounded-2xl border border-[#B9E8DF] bg-white p-3.5 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold text-[#114A42]">
                     <span>
-                      🕒 {lang === 'th' ? `กะงานที่กำลังดูแลอยู่ขณะนี้ (${todayCoverage.timeLabel} น.)` : `Active Shifts Now (${todayCoverage.timeLabel})`}
+                      🕒 {lang === 'th' ? `ตารางพี่เลี้ยงวันนี้ (${nannyLiveNow.effectiveHHMM} น.)` : `Today's Staff Shifts (${nannyLiveNow.effectiveHHMM})`}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         setHomeStaffWorkOpen(false);
-                        setUsefulInfoTab('staff_roster');
-                        setUsefulInfoOpen(true);
+                        onAutoLoginRole('nanny_2027');
                       }}
-                      className="text-[11px] font-bold text-[#245A80] hover:underline cursor-pointer"
+                      className="text-[11px] font-bold text-[#4B3573] hover:underline cursor-pointer"
                     >
-                      {lang === 'th' ? 'ดูตารางเวรทั้งหมด →' : 'Full Roster →'}
+                      {lang === 'th'
+                        ? `เปิด Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} →`
+                        : `Open Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} →`}
                     </button>
                   </div>
-                  {todayCoverage.activeSlots.length === 0 ? (
-                    <p className="text-[#6E5C52]">
-                      {lang === 'th' ? 'ไม่มีกะเวรที่เปิดใช้งานในช่วงเวลานี้ค่ะ' : 'No active shift slot right now.'}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {todayCoverage.activeSlots.map((slot) => (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {nannyTodaySchedule.map((item) => {
+                      const def = NANNY_SHIFT_DEFS[item.effectiveShift];
+                      return (
                         <div
-                          key={slot.slotCode}
-                          className="rounded-xl border border-[#DCEEE9] bg-[#F7FCFA] px-3 py-2 space-y-0.5"
+                          key={item.staff.id}
+                          className="rounded-xl border border-[#DCEEE9] bg-[#F7FCFA] px-3 py-2 flex items-center justify-between gap-2"
                         >
-                          <div className="font-bold text-[#114A42] tabular-nums">
-                            {slot.labelTh} · {slot.timeRange}
+                          <div className="font-bold text-[#3D322C]">
+                            {lang === 'th' ? item.staff.nameTh : item.staff.nameEn}
+                            {item.isNightWatch ? ' 🌙' : ''}
                           </div>
-                          <div className="text-[#3D322C] font-semibold">
-                            {slot.entries
-                              .filter((e) => e.status !== 'on_leave')
-                              .map((e) =>
-                                e.status === 'substitute'
-                                  ? `${e.name} (แทน ${e.replacingName})`
-                                  : e.name
-                              )
-                              .join(', ') || (lang === 'th' ? 'ยังไม่มีผู้เข้าเวร' : 'No staff')}
+                          <div className="text-[11px] font-bold tabular-nums text-[#114A42]">
+                            {item.status === 'off'
+                              ? 'Off'
+                              : item.leaveEntry
+                              ? lang === 'th'
+                                ? 'ลางาน'
+                                : 'Leave'
+                              : `${lang === 'th' ? `กะ ${item.effectiveShift}` : `Shift ${item.effectiveShift}`} (${def.timeRange})`}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <form
@@ -3636,7 +3840,10 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                           : 'text-[#6E5C52] hover:text-[#3D322C]'
                       }`}
                     >
-                      🏖️ {lang === 'th' ? `แจ้งลางาน / เช็คเวร (${todayCoverage.leavesForDate.length})` : `Staff Leave (${todayCoverage.leavesForDate.length})`}
+                      🗓️{' '}
+                      {lang === 'th'
+                        ? `ตารางงาน & วันลา Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} (${nannyLiveNow.todayLeaveCount})`
+                        : `Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} (${nannyLiveNow.todayLeaveCount})`}
                     </button>
                   </div>
                   <span className="text-xs font-bold text-[#6E5C52]">
@@ -3849,27 +4056,33 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                     </div>
                   )}
 
-                  {homeStaffWorkTab === 'leave' &&
-                    onSubmitStaffLeave &&
-                    onUpdateLeaveSubstitute &&
-                    onAcknowledgeLeave &&
-                    onCancelLeave && (
-                      <StaffLeavePanel
-                        actorName={homeStaffWorkActor}
-                        defaultStaffName={homeStaffWorkActor}
-                        members={members}
-                        staffLeaves={appState.staffLeaves ?? []}
-                        now={now}
-                        lang={lang}
-                        isPublicHolidayToday={isPublicHolidayToday}
-                        isLeadership={homeStaffWorkActor === 'ผู้สร้าง'}
-                        onSubmitLeave={onSubmitStaffLeave}
-                        onUpdateLeaveSubstitute={onUpdateLeaveSubstitute}
-                        onAcknowledgeLeave={onAcknowledgeLeave}
-                        onCancelLeave={onCancelLeave}
-                        onShowAlert={onShowAlert}
-                      />
-                    )}
+                  {homeStaffWorkTab === 'leave' && (
+                    <div className="rounded-2xl border border-[#DFD3F2] bg-[#FAF7FE] p-5 text-center space-y-3">
+                      <div className="text-2xl">🗓️</div>
+                      <h4 className="text-sm font-extrabold text-[#4B3573]">
+                        {lang === 'th'
+                          ? `Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} — ลงเวลาเข้าออกงาน ตารางกะ ไนท์วอช & แจ้งวันลาพี่เลี้ยง`
+                          : `Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} — Shifts, Clock In/Out & Leave System`}
+                      </h4>
+                      <p className="text-xs text-[#6E5C52]">
+                        {lang === 'th'
+                          ? `ระบบตารางงานและแจ้งลาพี่เลี้ยงย้ายไปใช้หน้า Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} แบบใหม่ทั้งหมดแล้วค่ะ`
+                          : `Staff shifts, time-clock, and leave management now run in Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)}.`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHomeStaffWorkOpen(false);
+                          onAutoLoginRole('nanny_2027');
+                        }}
+                        className="min-h-[42px] rounded-xl bg-[#4B3573] hover:bg-[#3A275C] text-white px-5 py-2 text-xs sm:text-sm font-bold cursor-pointer"
+                      >
+                        {lang === 'th'
+                          ? `เปิดหน้า Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} →`
+                          : `Open Barnhem Nanny ${nannyLiveNow.effectiveDateKey.slice(0, 4)} →`}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -3910,6 +4123,95 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
         onSelectFestivalPreview={(choice) => onChangeFestivalPreview?.(choice)}
         onApplyHouseWide={onSaveFestivalHouseWide}
       />
+
+      {/* Birthday Cake Owner PIN Modal */}
+      <PinPadModal
+        open={birthdayPinPromptOpen && todayBirthdayKids.length > 0}
+        lang={lang}
+        lockedRemainingSec={birthdayPinGuard.remainingSec}
+        title={
+          lang === 'th'
+            ? '🎂 ใส่รหัส PIN เจ้าของวันเกิดเพื่อตกแต่งเค้ก'
+            : '🎂 Enter Birthday Kid’s PIN to Decorate'
+        }
+        subtitle={
+          todayBirthdayKids.length === 1
+            ? lang === 'th'
+              ? `เฉพาะเจ้าของวันเกิดวันนี้: น้อง${todayBirthdayKids[0].nickname} ใส่รหัส PIN 4 หลักของตัวเองค่ะ`
+              : `Only today’s birthday kid (${todayBirthdayKids[0].nickname}) can enter their 4-digit PIN.`
+            : lang === 'th'
+            ? `เฉพาะเจ้าของวันเกิดวันนี้ (${todayBirthdayKids.map((k) => `น้อง${k.nickname}`).join(', ')}) ใส่รหัส PIN 4 หลักของตัวเองค่ะ`
+            : `Only today’s birthday kids (${todayBirthdayKids.map((k) => k.nickname).join(', ')}) can enter their 4-digit PIN.`
+        }
+        onCancel={() => setBirthdayPinPromptOpen(false)}
+        onSubmitPin={(pin) => {
+          if (birthdayPinGuard.isLocked) {
+            onShowAlert({
+              icon: '🔒',
+              title: lang === 'th' ? 'ระบบล็อกชั่วคราว' : 'Temporarily Locked',
+              message: formatPinLockoutMessage(birthdayPinGuard.remainingSec, lang),
+              tone: 'pink',
+            });
+            return;
+          }
+          const matchedIndex = todayBirthdayKids.findIndex((k) => k.pin === pin);
+          if (matchedIndex >= 0) {
+            const matchedKid = todayBirthdayKids[matchedIndex];
+            birthdayPinGuard.recordSuccess();
+            setBirthdayPinPromptOpen(false);
+            setActiveBirthdaySlideIdx(matchedIndex);
+            setDecoratingBirthdayKidId(matchedKid.id);
+          } else {
+            const res = birthdayPinGuard.recordFailure();
+            onShowAlert({
+              icon: res.lockedNow ? '🔒' : '🎂',
+              title: res.lockedNow
+                ? lang === 'th'
+                  ? 'ล็อกชั่วคราว 30 วินาที'
+                  : 'Locked for 30 Seconds'
+                : lang === 'th'
+                ? 'รหัส PIN ไม่ตรงกับเจ้าของวันเกิด'
+                : 'Not a Birthday Kid’s PIN',
+              message: res.lockedNow
+                ? formatPinLockoutMessage(res.lockSec, lang)
+                : `${
+                    lang === 'th'
+                      ? 'เฉพาะเจ้าของวันเกิดวันนี้เท่านั้นที่ตกแต่งเค้กได้นะคะ'
+                      : 'Only today’s birthday kid can unlock cake decorating.'
+                  }\n${formatPinAttemptsHint(res.attemptsRemaining, lang)}`,
+              tone: 'pink',
+            });
+          }
+        }}
+      />
+
+      {decoratingBirthdayKid && (
+        <BirthdayCakeDecoratorModal
+          kid={decoratingBirthdayKid}
+          now={now}
+          lang={lang}
+          onSaveCake={(kidId: string, cake: BirthdayCakeConfig) => {
+            onUpdateKid?.(
+              kidId,
+              (prev) => ({
+                ...prev,
+                birthdayCake: cake,
+              }),
+              'Decorate Birthday Cake'
+            );
+            onShowAlert({
+              icon: cake.bannerEmoji || '🎂',
+              title: lang === 'th' ? 'บันทึกเค้กวันเกิดเรียบร้อยแล้ว!' : 'Birthday Cake Saved!',
+              message:
+                lang === 'th'
+                  ? `เค้กของน้อง${decoratingBirthdayKid.nickname} ขึ้นโชว์ที่หน้าแรกทั้งวันเกิดวันนี้เลยค่ะ`
+                  : `${decoratingBirthdayKid.nickname}'s custom birthday cake is now displayed on the Home screen all day!`,
+              tone: 'pink',
+            });
+          }}
+          onClose={() => setDecoratingBirthdayKidId(null)}
+        />
+      )}
     </div>
   );
 };

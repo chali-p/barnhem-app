@@ -193,6 +193,15 @@
   border-color: var(--theme-border-alt);
 }
 
+.nanny2027-print-only {
+  display: none;
+}
+
+@page nanny-landscape {
+  size: A4 landscape;
+  margin: 7mm;
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -204,6 +213,13 @@
   }
   .no-print {
     display: none !important;
+  }
+  .nanny2027-print-only {
+    display: block !important;
+  }
+  .nanny2027-print-landscape {
+    page: nanny-landscape;
+    width: 100% !important;
   }
   .print-a4-sheet {
     display: grid !important;

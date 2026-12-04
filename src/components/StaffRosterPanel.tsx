@@ -331,7 +331,7 @@ export const StaffRosterPanel: React.FC<StaffRosterPanelProps> = ({
 
           <div className="rounded-xl bg-white border border-[#DCEEF8] p-3 space-y-1">
             <div className="text-[#6E5C52] font-semibold">
-              🌙 {lang === 'th' ? 'ไนท์วอชคืนนี้ · วันหยุด' : 'Night Watch · Day Off'}
+              🌙 {lang === 'th' ? 'ไนท์วอช (01:00–03:00 น.) · วันหยุด' : 'Night Watch (01:00–03:00) · Day Off'}
             </div>
             <div className="text-sm font-extrabold text-[#3E2B63]">
               {lang === 'th' ? `ไนท์วอช: ${nightWatchLabel}` : `Night Watch: ${nightWatchLabel}`}
@@ -394,7 +394,7 @@ export const StaffRosterPanel: React.FC<StaffRosterPanelProps> = ({
                 {lang === 'th' ? 'วันหยุด' : 'Off'}
               </th>
               <th className="py-2.5 px-2.5 text-center bg-[#F6F4FF]">
-                {lang === 'th' ? 'ไนท์วอช' : 'Night Watch'}
+                {lang === 'th' ? 'ไนท์วอช 01:00–03:00' : 'Night Watch 01:00–03:00'}
               </th>
               <th className="py-2.5 px-2.5 text-center bg-[#F1F9F7]">
                 {lang === 'th' ? 'ขับรถเช้า' : 'Morn. Drive'}
@@ -469,6 +469,12 @@ export const StaffRosterPanel: React.FC<StaffRosterPanelProps> = ({
           {lang === 'th'
             ? 'ลากะทันหันทำได้เพราะมีพี่เลี้ยงทำงานทุกวัน (รบกวนแจ้งหัวหน้างานและเพื่อนร่วมงานกะเดียวกันในวันนั้น · หากลาหยุดยาวโปรดเช็คคนเข้าบ่ายและงดหยุดวันที่ไม่มีคนทำงาน · สามารถตกลงแลกกะกันเองได้)'
             : 'Emergency leave is possible (please notify supervisor and same-shift teammates; for long leave ensure afternoon coverage; staff may mutually swap shifts).'}
+        </p>
+        <p>
+          <strong>3. {lang === 'th' ? 'เวลาเปิดลงเวลาเข้างานปกติ:' : 'Regular Shift Clock-In Window:'}</strong>{' '}
+          {lang === 'th'
+            ? 'สำหรับผู้ที่เข้างานปกติ ระบบเปิดเวลาเข้างานล่วงหน้า 15 นาทีทุกคน (กะ A 05:15 น. · กะ B 06:45 น. · กะ C 08:45 น. · กะ D 14:45 น.)'
+            : 'For staff on regular shifts, clock-in opens 15 minutes early for everyone (Shift A 05:15 · B 06:45 · C 08:45 · D 14:45).'}
         </p>
       </div>
     </div>

@@ -263,6 +263,19 @@ function serializeMemberData(member: Member): Record<string, unknown> {
     teamStarLedger: member.teamStarLedger ? stripUndefined(member.teamStarLedger) : null,
     linkedEmail: cleanEmail,
     emailLoginBonusClaimed: Boolean(member.emailLoginBonusClaimed),
+    birthMonth:
+      typeof member.birthMonth === 'number' && Number.isFinite(member.birthMonth)
+        ? Math.min(12, Math.max(1, Math.round(member.birthMonth)))
+        : null,
+    birthDay:
+      typeof member.birthDay === 'number' && Number.isFinite(member.birthDay)
+        ? Math.min(31, Math.max(1, Math.round(member.birthDay)))
+        : null,
+    birthYear:
+      typeof member.birthYear === 'number' && Number.isFinite(member.birthYear)
+        ? Math.round(member.birthYear)
+        : null,
+    birthdayCake: member.birthdayCake ? stripUndefined(member.birthdayCake) : null,
   });
 }
 
@@ -297,6 +310,16 @@ function deserializeMemberRow(row: BarnhemMemberRow): Member {
         ? d.linkedEmail.trim().toLowerCase()
         : undefined,
     emailLoginBonusClaimed: Boolean(d.emailLoginBonusClaimed),
+    birthMonth:
+      typeof d.birthMonth === 'number' && Number.isFinite(d.birthMonth) ? d.birthMonth : undefined,
+    birthDay:
+      typeof d.birthDay === 'number' && Number.isFinite(d.birthDay) ? d.birthDay : undefined,
+    birthYear:
+      typeof d.birthYear === 'number' && Number.isFinite(d.birthYear) ? d.birthYear : undefined,
+    birthdayCake:
+      d.birthdayCake && typeof d.birthdayCake === 'object' && !Array.isArray(d.birthdayCake)
+        ? (d.birthdayCake as Member['birthdayCake'])
+        : undefined,
   };
 }
 
@@ -347,6 +370,14 @@ function serializeSettingsData(settings: AppSettings): Record<string, unknown> {
     ...(Array.isArray(settings.kidsWithoutPhoneIds)
       ? {
           kidsWithoutPhoneIds: settings.kidsWithoutPhoneIds
+            .filter((x): x is string => typeof x === 'string')
+            .slice(0, 100),
+        }
+      : {}),
+    allowPhoneKidsLogin: settings.allowPhoneKidsLogin !== false,
+    ...(Array.isArray(settings.allowedKidLoginIds)
+      ? {
+          allowedKidLoginIds: settings.allowedKidLoginIds
             .filter((x): x is string => typeof x === 'string')
             .slice(0, 100),
         }
@@ -467,6 +498,11 @@ function deserializeSettingsRow(row: BarnhemSettingsRow): AppSettings {
         : undefined,
     kidsWithoutPhoneIds: Array.isArray(d.kidsWithoutPhoneIds)
       ? d.kidsWithoutPhoneIds.filter((x): x is string => typeof x === 'string').slice(0, 100)
+      : undefined,
+    allowPhoneKidsLogin:
+      d.allowPhoneKidsLogin === undefined ? true : Boolean(d.allowPhoneKidsLogin),
+    allowedKidLoginIds: Array.isArray(d.allowedKidLoginIds)
+      ? d.allowedKidLoginIds.filter((x): x is string => typeof x === 'string').slice(0, 100)
       : undefined,
     commandPermissions:
       d.commandPermissions &&
@@ -1678,3 +1714,186 @@ export async function syncLinkedKidPollVoteToCloud(
     throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'UPDATE', error);
   }
 }
+
+export async function testSupabaseConnection(): Promise<{
+  ok: boolean;
+  memberCount: number | null;
+  signedInEmail: string | null;
+  detailTh: string;
+  detailEn: string;
+}> {
+  if (!supabase) {
+    return {
+      ok: false,
+      memberCount: null,
+      signedInEmail: null,
+      detailTh:
+        getSupabaseConfigError('th') ||
+        'ยังไม่ได้ตั้งค่าคีย์เชื่อมต่อ Supabase (EXTERNAL_SUPABASE_ANON_KEY) ใน Secrets ค่ะ',
+      detailEn:
+        getSupabaseConfigError('en') ||
+        'Supabase Anon Key (EXTERNAL_SUPABASE_ANON_KEY) is not configured in Secrets.',
+    };
+  }
+
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    if (sessionErr) {
+      return {
+        ok: false,
+        memberCount: null,
+        signedInEmail: null,
+        detailTh: `ตรวจสอบเซสชันไม่สำเร็จ: ${sessionErr.message}`,
+        detailEn: `Session check failed: ${sessionErr.message}`,
+      };
+    }
+
+    const signedInEmail = sessionData.session?.user?.email ?? null;
+    if (!signedInEmail) {
+      return {
+        ok: false,
+        memberCount: null,
+        signedInEmail: null,
+        detailTh: 'ไคลเอนต์ Supabase พร้อมใช้งานแล้ว แต่ยังไม่ได้เข้าสู่ระบบ Google ค่ะ กรุณากดปุ่ม "เชื่อมต่อ Google (Supabase)" ด้านบนได้เลยค่ะ',
+        detailEn: 'Supabase client is ready, but not signed in with Google yet.',
+      };
+    }
+
+    const [settingsRes, membersRes] = await Promise.all([
+      supabase.from(TABLE_BARNHEM_SETTINGS).select('id').limit(1),
+      supabase.from(TABLE_BARNHEM_MEMBERS).select('id', { count: 'exact', head: true }),
+    ]);
+
+    if (settingsRes.error) {
+      return {
+        ok: false,
+        memberCount: null,
+        signedInEmail,
+        detailTh: `เชื่อมต่อบัญชี ${signedInEmail} แล้ว แต่ไม่สามารถอ่านตาราง settings (${settingsRes.error.message}) กรุณาตรวจสอบว่าอีเมลนี้อยู่ใน allowed_emails ค่ะ`,
+        detailEn: `Signed in as ${signedInEmail}, but cannot read settings table: ${settingsRes.error.message}`,
+      };
+    }
+    if (membersRes.error) {
+      return {
+        ok: false,
+        memberCount: null,
+        signedInEmail,
+        detailTh: `เชื่อมต่อบัญชี ${signedInEmail} แล้ว แต่ไม่สามารถอ่านตารางสมาชิก (${membersRes.error.message})`,
+        detailEn: `Signed in as ${signedInEmail}, but cannot read members table: ${membersRes.error.message}`,
+      };
+    }
+
+    const count = typeof membersRes.count === 'number' ? membersRes.count : 0;
+    return {
+      ok: true,
+      memberCount: count,
+      signedInEmail,
+      detailTh: `เชื่อมต่อฐานข้อมูล Supabase สำเร็จ! (${signedInEmail}) · พบข้อมูลสมาชิกบนคลาวด์ ${count} รายการ`,
+      detailEn: `Connected to Supabase (${signedInEmail}) · ${count} member records synced on cloud.`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      memberCount: null,
+      signedInEmail: null,
+      detailTh: `เกิดข้อผิดพลาดระหว่างทดสอบการเชื่อมต่อ: ${msg}`,
+      detailEn: `Connection test failed: ${msg}`,
+    };
+  }
+}
+
+export const NANNY_2027_ROW_ID = 'nanny_2027__main';
+
+export async function loadNanny2027FromSupabase(): Promise<unknown | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from(TABLE_BARNHEM_SETTINGS)
+    .select(BASE_ROW_COLUMNS)
+    .eq('id', NANNY_2027_ROW_ID)
+    .limit(1);
+  if (error) {
+    throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'SELECT', error);
+  }
+  const row = (data ?? [])[0] as BarnhemSettingsRow | undefined;
+  if (!row || !row.data) return null;
+  const raw = row.data as Record<string, unknown>;
+  return raw.payload ?? raw;
+}
+
+export async function saveNanny2027ToSupabase(
+  statePayload: unknown,
+  user?: CloudUser | null
+): Promise<void> {
+  const client = requireSupabaseClient();
+  const wrapped = {
+    recordType: 'nanny_2027_state',
+    payload: stripUndefined(statePayload),
+  };
+  const { data: updatedRows, error: updateErr } = await client
+    .from(TABLE_BARNHEM_SETTINGS)
+    .update({
+      data: wrapped,
+      ...(user?.id ? { updated_by: user.id } : {}),
+    })
+    .eq('id', NANNY_2027_ROW_ID)
+    .select('id');
+  if (updateErr) {
+    throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'UPDATE', updateErr);
+  }
+  if (!updatedRows || updatedRows.length === 0) {
+    const { error: insertErr } = await client.from(TABLE_BARNHEM_SETTINGS).insert({
+      id: NANNY_2027_ROW_ID,
+      data: wrapped,
+      ...(user?.id ? { created_by: user.id, updated_by: user.id } : {}),
+    });
+    if (insertErr) {
+      throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'INSERT', insertErr);
+    }
+  }
+}
+
+export function subscribeNanny2027Realtime(
+  onPayload: (payload: unknown) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!supabase) return () => {};
+  const client = supabase;
+  let cancelled = false;
+
+  void loadNanny2027FromSupabase()
+    .then((payload) => {
+      if (!cancelled && payload) onPayload(payload);
+    })
+    .catch((err) => {
+      if (!cancelled) onError?.(err);
+    });
+
+  const channel = client
+    .channel(`nanny_2027_realtime_${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: TABLE_BARNHEM_SETTINGS,
+        filter: `id=eq.${NANNY_2027_ROW_ID}`,
+      },
+      (payload) => {
+        if (cancelled) return;
+        const nextRow = payload.new as BarnhemSettingsRow | undefined;
+        if (nextRow?.data) {
+          const raw = nextRow.data as Record<string, unknown>;
+          onPayload(raw.payload ?? raw);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    cancelled = true;
+    void client.removeChannel(channel);
+  };
+}
+
+

@@ -1,11 +1,16 @@
 import {
   createEmptyDaily,
   INITIAL_APP_STATE,
+  INITIAL_KID_BIRTHDAYS,
   LEGACY_KID_PIN_MIGRATIONS,
   TARGET_NOV25_KID_PINS,
 } from '../data/initialData';
 import { AppState, ReturnHomePhoto } from '../types/barnhem';
 import { pruneWeeklyActivityLogs } from './activityLogRetention';
+import {
+  applyDefaultKidBirthdaysMigration,
+  KID_BIRTHDAYS_BATCH_DEC03_STORAGE_KEY,
+} from './birthday';
 import { sanitizeSecretPolls } from './expressKiosk';
 import {
   migrateFreeDayFridayToSaturday,
@@ -103,8 +108,15 @@ export function loadAppState(): AppState {
     const zeroStarMig = shouldRunZeroStarMigration
       ? applyOneTimeZeroStarMigration(rawMergedMembers, new Date())
       : { members: rawMergedMembers, changed: false };
-    const mergedMembers = zeroStarMig.members;
+
+    const shouldRunBirthdaysMigration =
+      localStorage.getItem(KID_BIRTHDAYS_BATCH_DEC03_STORAGE_KEY) !== 'done';
+    const birthdaysMig = shouldRunBirthdaysMigration
+      ? applyDefaultKidBirthdaysMigration(zeroStarMig.members, INITIAL_KID_BIRTHDAYS)
+      : { members: zeroStarMig.members, changed: false };
+    const mergedMembers = birthdaysMig.members;
     const didMigrateZeroStars = zeroStarMig.changed;
+    const didMigrateBirthdays = birthdaysMig.changed;
 
     const existingShopIds = new Set((parsed.shopItems ?? []).map((s) => s.id));
     const missingMinimartItems = INITIAL_APP_STATE.shopItems.filter(
@@ -187,6 +199,7 @@ export function loadAppState(): AppState {
       didMigrateFreeDay ||
       didMigrateYoungerSchool ||
       didMigrateZeroStars ||
+      didMigrateBirthdays ||
       didRolloverTeamRound ||
       didSanitizePolls
     ) {
@@ -197,6 +210,9 @@ export function loadAppState(): AppState {
         }
         if (shouldRunZeroStarMigration) {
           localStorage.setItem(CLEAR_STARS_ZERO_NOV28_STORAGE_KEY, 'done');
+        }
+        if (shouldRunBirthdaysMigration) {
+          localStorage.setItem(KID_BIRTHDAYS_BATCH_DEC03_STORAGE_KEY, 'done');
         }
       } catch {
         // Ignore storage write errors

@@ -19,7 +19,9 @@ import { StaffSystemGuideView } from './components/StaffSystemGuideView';
 import { StaffView } from './components/StaffView';
 import { TimestampCameraModal } from './components/TimestampCameraModal';
 import { TutorView } from './components/TutorView';
-import { createEmptyDaily } from './data/initialData';
+import { BarnhemNanny2027View } from './components/BarnhemNanny2027View';
+import { EveningHomeworkDutyView } from './components/EveningHomeworkDutyView';
+import { createEmptyDaily, INITIAL_KID_BIRTHDAYS } from './data/initialData';
 import {
   CloudUser,
   emitPendingOAuthUrl,
@@ -91,6 +93,10 @@ import {
   playKioskChime,
   sanitizeSaturdayLatePenaltyPoll,
 } from './utils/expressKiosk';
+import {
+  applyDefaultKidBirthdaysMigration,
+  KID_BIRTHDAYS_BATCH_DEC03_STORAGE_KEY,
+} from './utils/birthday';
 import {
   applyDailySchoolDeduction,
   applyRulePenaltyToKidAndPool,
@@ -212,6 +218,7 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>('magic_door');
   const [selectedKidId, setSelectedKidId] = useState<string | null>(null);
   const [returnToManagerAfterKid, setReturnToManagerAfterKid] = useState(false);
+  const [returnToKidId, setReturnToKidId] = useState<string | null>(null);
 
   const [loggedInStaff, setLoggedInStaff] = useState<Member | null>(null);
   const [loggedInChef, setLoggedInChef] = useState<Member | null>(null);
@@ -564,6 +571,32 @@ export default function App() {
                 }
               }
 
+              let shouldPushDefaultBirthdays = false;
+              let needBirthdayBatch = true;
+              try {
+                needBirthdayBatch =
+                  localStorage.getItem(KID_BIRTHDAYS_BATCH_DEC03_STORAGE_KEY) !== 'done';
+              } catch {
+                needBirthdayBatch = true;
+              }
+              if (needBirthdayBatch || isFirstMerge) {
+                const bdayMig = applyDefaultKidBirthdaysMigration(
+                  resolvedMembers,
+                  INITIAL_KID_BIRTHDAYS
+                );
+                if (bdayMig.changed) {
+                  resolvedMembers = bdayMig.members;
+                  shouldPushDefaultBirthdays = true;
+                }
+                if (needBirthdayBatch) {
+                  try {
+                    localStorage.setItem(KID_BIRTHDAYS_BATCH_DEC03_STORAGE_KEY, 'done');
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }
+              }
+
               setCloudSyncError(null);
               const baseForPush = stateRef.current;
               setState((prev) => {
@@ -577,7 +610,7 @@ export default function App() {
                 return next;
               });
 
-              if (shouldPushMergedTrash || shouldPushClearedStars) {
+              if (shouldPushMergedTrash || shouldPushClearedStars || shouldPushDefaultBirthdays) {
                 const cloudOnlyPrev: AppState = { ...baseForPush, members: cloudMembers };
                 const nextForPush: AppState = { ...baseForPush, members: resolvedMembers };
                 void syncStateDiffToCloud(cloudOnlyPrev, nextForPush, user).catch((err) => {
@@ -2770,11 +2803,18 @@ export default function App() {
       | 'lost_found'
       | 'house_rules_guide'
       | 'staff_system_guide'
+      | 'evening_homework_duty'
       | 'shortcut_manual'
       | 'mystery_board'
+      | 'nanny_2027'
   ) => {
     setSelectedKidId(null);
     setReturnToManagerAfterKid(false);
+    setReturnToKidId(null);
+    if (target === 'nanny_2027') {
+      setMode('nanny_2027');
+      return;
+    }
     if (target === 'mystery_board') {
       setMode('mystery_board');
       return;
@@ -2813,6 +2853,10 @@ export default function App() {
     }
     if (target === 'staff_system_guide') {
       setMode('staff_system_guide');
+      return;
+    }
+    if (target === 'evening_homework_duty') {
+      setMode('evening_homework_duty');
       return;
     }
     if (target === 'creator') {
@@ -2942,7 +2986,7 @@ export default function App() {
       )}
 
       {/* Compact top bar inside Staff/Chef/Manager/Creator/Portal modes */}
-      {!isCleanHomeScreen && mode !== 'magic_door' && (
+      {!isCleanHomeScreen && mode !== 'magic_door' && mode !== 'nanny_2027' && (
         <header className="no-print sticky top-0 z-30 border-b border-[#EBD8C3] bg-[#FFFDF9]/90 backdrop-blur-md">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2 shrink-0">
@@ -2952,6 +2996,7 @@ export default function App() {
                   setMode('magic_door');
                   setSelectedKidId(null);
                   setReturnToManagerAfterKid(false);
+                  setReturnToKidId(null);
                 }}
                 className="min-h-[40px] rounded-2xl bg-white border border-[#EBD8C3] hover:bg-[#FADADD]/40 px-4 py-1.5 text-sm font-bold text-[#3D322C] whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -3014,6 +3059,10 @@ export default function App() {
                 (lang === 'th'
                   ? '📋 ตารางสรุปการทำงานของพี่เลี้ยงและระบบ (PIN 0009)'
                   : '📋 Staff & System Summary Table (PIN 0009)')}
+              {mode === 'evening_homework_duty' &&
+                (lang === 'th'
+                  ? '👕 ตารางเวรตรวจชุด & ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน (PIN 9999)'
+                  : '👕 Uniform Check & iPad / Homework Roster (PIN 9999)')}
               {mode === 'shortcut_manual' &&
                 (lang === 'th'
                   ? '📖 คู่มือการใช้งาน & รวมรหัสลัด 0001–0009 (PIN 0000)'
@@ -3080,6 +3129,25 @@ export default function App() {
       )}
 
       {/* Main Content Container */}
+      {mode === 'nanny_2027' ? (
+        <BarnhemNanny2027View
+          lang={lang}
+          now={now}
+          cloudUser={cloudUser}
+          onToggleLang={() => setLang((prev) => (prev === 'th' ? 'en' : 'th'))}
+          onShowAlert={showAlert}
+          onBackHome={() => {
+            setMode('magic_door');
+            setSelectedKidId(null);
+          }}
+          orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
+          returnHomePhotos={state.returnHomePhotos ?? []}
+          returnHomeDriveUrl={state.settings.returnHomeDriveUrl}
+          syncWebhookUrl={state.settings.syncWebhookUrl}
+          onSaveReturnHomePhoto={handleSaveReturnHomePhoto}
+          onDeleteReturnHomePhoto={handleDeleteReturnHomePhoto}
+        />
+      ) : (
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-8">
         {mode === 'magic_door' && !selectedKid && (
           <MagicDoorView
@@ -3198,21 +3266,29 @@ export default function App() {
             activeFestivalOverride={state.settings.activeFestivalOverride ?? 'auto'}
             lang={lang}
             openedFromManager={returnToManagerAfterKid}
+            enableSelfieCheckIn0008={Boolean(state.settings.enableSelfieCheckIn0008)}
+            syncWebhookUrl={state.settings.syncWebhookUrl}
             linkedKidSession={linkedKidSession}
             cloudUserEmail={cloudUser?.email ?? null}
             onSignOutLinkedKid={() => void signOutCloud()}
             onBack={() => {
               setSelectedKidId(null);
+              setReturnToKidId(null);
               if (returnToManagerAfterKid && loggedInManager) {
                 setReturnToManagerAfterKid(false);
                 setMode('manager');
               }
+            }}
+            onNavigateShortcutMode={(targetMode) => {
+              setReturnToKidId(selectedKid.id);
+              setMode(targetMode);
             }}
             onUpdateKid={handleUpdateKid}
             onRecordRulePenalty={handleRecordRulePenalty}
             onAddSickReport={handleAddSickReport}
             onAddSnackBill={handleAddSnackBill}
             onSaveReturnHomePhoto={handleSaveReturnHomePhoto}
+            onDeleteReturnHomePhoto={handleDeleteReturnHomePhoto}
             onCastSecretVote={handleCastSecretVote}
             onToggleTripRsvp={handleToggleTripRsvp}
             onSendPrivateMessage={handleSendPrivateMessage}
@@ -3435,6 +3511,10 @@ export default function App() {
                 'Resolve Sick Case'
               )
             }
+            onOpenNanny2027={() => setMode('nanny_2027')}
+            orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
+            onSaveReturnHomePhoto={handleSaveReturnHomePhoto}
+            onDeleteReturnHomePhoto={handleDeleteReturnHomePhoto}
             onShowAlert={showAlert}
           />
         )}
@@ -3469,6 +3549,7 @@ export default function App() {
               state={state}
               cloudUser={cloudUser}
               cloudSyncing={cloudSyncing}
+              cloudSyncError={cloudSyncError}
               onForceSeedCloud={
                 creatorReadOnly
                   ? async () => {
@@ -3476,6 +3557,9 @@ export default function App() {
                     }
                   : handleForceSeedCloud
               }
+              onPullFromCloud={async () => {
+                await handlePullFromCloud();
+              }}
               now={now}
               lang={lang}
               unlocked={creatorUnlocked}
@@ -3594,6 +3678,7 @@ export default function App() {
               onDeleteWeeklyActivityLog={guardVoid(handleDeleteWeeklyActivityLog)}
               onClearWeeklyActivityLogs={guardVoid(handleClearWeeklyActivityLogs)}
               onAddSickReport={guardVoid(handleAddSickReport)}
+              onOpenNanny2027={() => setMode('nanny_2027')}
               onResolveSick={guardVoid((reportId) =>
                 commitStateChange(
                   (prev) => ({
@@ -3624,6 +3709,13 @@ export default function App() {
             lang={lang}
             onShowAlert={showAlert}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3639,6 +3731,13 @@ export default function App() {
             lang={lang}
             onShowAlert={showAlert}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3654,6 +3753,13 @@ export default function App() {
             isPublicHolidayToday={state.settings.isPublicHolidayToday}
             onShowAlert={showAlert}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3696,6 +3802,13 @@ export default function App() {
             onCastSecretVote={handleCastSecretVote}
             onShowAlert={showAlert}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3717,6 +3830,13 @@ export default function App() {
             onSubmitSupplyRequest={handleSubmitSupplyRequest}
             onShowAlert={showAlert}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3740,6 +3860,13 @@ export default function App() {
             onResolveLostFound={handleResolveLostFound}
             onShowAlert={showAlert}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3753,6 +3880,13 @@ export default function App() {
             lang={lang}
             settings={state.settings}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3767,6 +3901,32 @@ export default function App() {
             staffLeaves={state.staffLeaves}
             isPublicHolidayToday={Boolean(state.settings.isPublicHolidayToday)}
             onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
+              setMode('magic_door');
+              setSelectedKidId(null);
+            }}
+          />
+        )}
+
+        {mode === 'evening_homework_duty' && (
+          <EveningHomeworkDutyView
+            orgName={activeTenant?.orgName ?? 'Barnhem Care & Kids'}
+            now={now}
+            lang={lang}
+            onBackHome={() => {
+              if (returnToKidId) {
+                const kidId = returnToKidId;
+                setReturnToKidId(null);
+                setSelectedKidId(kidId);
+                setMode('magic_door');
+                return;
+              }
               setMode('magic_door');
               setSelectedKidId(null);
             }}
@@ -3923,9 +4083,10 @@ export default function App() {
           />
         )}
       </main>
+      )}
 
       {/* Quiet bottom theme swatches & language switch for inner screens */}
-      {!isCleanHomeScreen && (
+      {!isCleanHomeScreen && mode !== 'nanny_2027' && (
         <footer className="no-print py-5 px-4 flex flex-wrap items-center justify-center gap-4 text-xs text-[#9B897E]">
           <div className="flex items-center gap-2" role="group" aria-label="Pastel Theme">
             {THEME_OPTIONS.map((t) => {
