@@ -755,7 +755,6 @@ export interface AppSettings {
   kidAwaySecretCode?: string;
   kidAwaySecretDateKey?: string | null;
   kidAwaySchedules?: Record<string, KidAwayScheduleRule>;
-  allowedEmails?: string[];
   youngerSchoolWatMueangMaiMigrated?: boolean;
   teamStarConfig?: TeamStarConfig;
 }

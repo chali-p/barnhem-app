@@ -3245,7 +3245,6 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         lang={lang}
         onForceSeedCloud={onForceSeedCloud}
         onPullFromCloud={onPullFromCloud}
-        onUpdateAllowedEmails={(nextEmails) => onUpdateSettings({ allowedEmails: nextEmails })}
         onShowAlert={onShowAlert}
         collapsed={Boolean(hiddenSections.cloud)}
         onToggleCollapse={() => toggleSection('cloud')}

@@ -12,11 +12,9 @@ interface KidSecretVoteViewProps {
   polls: SecretPoll[];
   linkedKidMember: Member | null;
   lang: Language;
-  cloudUserEmail?: string | null;
   cloudSyncing?: boolean;
   isCloudAuthorizedForVotes?: boolean;
   onRefreshPolls?: () => Promise<void> | void;
-  onConnectCloud?: () => Promise<void> | void;
   onCastSecretVote: (pollId: string, optionId: string, kidId: string) => void;
   onShowAlert: (payload: ModalAlertPayload) => void;
   onBackHome: () => void;
@@ -28,11 +26,9 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
   polls,
   linkedKidMember,
   lang,
-  cloudUserEmail = null,
   cloudSyncing = false,
   isCloudAuthorizedForVotes = false,
   onRefreshPolls,
-  onConnectCloud,
   onCastSecretVote,
   onShowAlert,
   onBackHome,

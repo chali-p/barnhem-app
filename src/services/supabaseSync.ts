@@ -11,7 +11,6 @@ import {
   GoldenPoolLog,
   KindnessCard,
   KitchenVerificationLog,
-  LinkedKidSession,
   LostFoundItem,
   Member,
   MysteryBoardEvent,
@@ -34,7 +33,6 @@ import {
   migrateYoungerSchoolWatMueangMaiCommand,
 } from '../utils/loginCommandsPreset';
 
-export const MASTER_ADMIN_EMAIL = 'barnhem.tscf@gmail.com';
 export const DEFAULT_ORG_ID = 'barnhem_main';
 
 export const TABLE_BARNHEM_MEMBERS = 'barnhem_members';
@@ -96,7 +94,6 @@ export interface BarnhemSupplyRequestRow {
 export interface BarnhemSettingsRow {
   id: string;
   data: Record<string, unknown>;
-  allowed_emails: string[];
   created_by?: string | null;
   updated_by?: string | null;
   created_at?: string;
@@ -126,8 +123,7 @@ type SettingsRecordType =
   | 'mystery_board';
 
 const BASE_ROW_COLUMNS = 'id, data, created_by, updated_by, created_at, updated_at';
-const SETTINGS_ROW_COLUMNS =
-  'id, data, allowed_emails, created_by, updated_by, created_at, updated_at';
+const SETTINGS_ROW_COLUMNS = BASE_ROW_COLUMNS;
 
 function stripUndefined<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -147,45 +143,6 @@ function stripUndefined<T>(value: T): T {
     return out as T;
   }
   return value;
-}
-
-export function normalizeEmail(email: string | undefined | null): string {
-  return (email ?? '').trim().toLowerCase();
-}
-
-export function isMasterAdminEmail(email: string | undefined | null): boolean {
-  return normalizeEmail(email) === MASTER_ADMIN_EMAIL.toLowerCase();
-}
-
-function collectMemberLinkedEmails(members: Member[]): string[] {
-  const set = new Set<string>();
-  for (const m of members) {
-    const clean = normalizeEmail(m.linkedEmail);
-    if (clean && clean.includes('@')) {
-      set.add(clean);
-    }
-  }
-  return Array.from(set).sort();
-}
-
-export function buildMergedAllowedEmails(
-  settings: AppSettings,
-  members: Member[],
-  currentUserEmail?: string | null
-): string[] {
-  const set = new Set<string>([MASTER_ADMIN_EMAIL.toLowerCase()]);
-  for (const raw of settings.allowedEmails ?? []) {
-    const clean = normalizeEmail(raw);
-    if (clean && clean.includes('@')) set.add(clean);
-  }
-  for (const linked of collectMemberLinkedEmails(members)) {
-    set.add(linked);
-  }
-  const actor = normalizeEmail(currentUserEmail);
-  if (actor && actor.includes('@') && set.has(actor)) {
-    set.add(actor);
-  }
-  return Array.from(set);
 }
 
 function requireSupabaseClient() {
@@ -209,7 +166,6 @@ function formatSupabaseError(
 }
 
 function serializeMemberData(member: Member): Record<string, unknown> {
-  const cleanEmail = normalizeEmail(member.linkedEmail).slice(0, 200);
   const safePersonalDrive =
     typeof member.personalDriveUrl === 'string'
       ? member.personalDriveUrl.slice(0, 500)
@@ -262,8 +218,6 @@ function serializeMemberData(member: Member): Record<string, unknown> {
     daily: member.daily,
     starHistory: (member.starHistory ?? []).slice(0, 25),
     teamStarLedger: member.teamStarLedger ? stripUndefined(member.teamStarLedger) : null,
-    linkedEmail: cleanEmail,
-    emailLoginBonusClaimed: Boolean(member.emailLoginBonusClaimed),
     birthMonth:
       typeof member.birthMonth === 'number' && Number.isFinite(member.birthMonth)
         ? Math.min(12, Math.max(1, Math.round(member.birthMonth)))
@@ -306,11 +260,6 @@ function deserializeMemberRow(row: BarnhemMemberRow): Member {
       d.teamStarLedger && typeof d.teamStarLedger === 'object' && !Array.isArray(d.teamStarLedger)
         ? (d.teamStarLedger as Member['teamStarLedger'])
         : undefined,
-    linkedEmail:
-      typeof d.linkedEmail === 'string' && d.linkedEmail.trim()
-        ? d.linkedEmail.trim().toLowerCase()
-        : undefined,
-    emailLoginBonusClaimed: Boolean(d.emailLoginBonusClaimed),
     birthMonth:
       typeof d.birthMonth === 'number' && Number.isFinite(d.birthMonth) ? d.birthMonth : undefined,
     birthDay:
@@ -426,18 +375,6 @@ function deserializeSettingsRow(row: BarnhemSettingsRow): AppSettings {
       ? (raw.settings as Record<string, unknown>)
       : raw;
 
-  const allowedEmails = Array.isArray(row.allowed_emails)
-    ? Array.from(
-        new Set([
-          MASTER_ADMIN_EMAIL.toLowerCase(),
-          ...row.allowed_emails
-            .filter((x): x is string => typeof x === 'string')
-            .map((x) => normalizeEmail(x))
-            .filter((x) => x.includes('@')),
-        ])
-      )
-    : [MASTER_ADMIN_EMAIL.toLowerCase()];
-
   const rawSettings: AppSettings = {
     syncWebhookUrl:
       typeof d.syncWebhookUrl === 'string'
@@ -450,7 +387,6 @@ function deserializeSettingsRow(row: BarnhemSettingsRow): AppSettings {
     creatorPins: Array.isArray(d.creatorPins)
       ? (d.creatorPins as string[])
       : INITIAL_APP_STATE.settings.creatorPins,
-    allowedEmails,
     isPublicHolidayToday: Boolean(d.isPublicHolidayToday),
     simulatedTimeIso: typeof d.simulatedTimeIso === 'string' ? d.simulatedTimeIso : null,
     tutorMaxStarsPerKidPerDay:
@@ -1139,13 +1075,10 @@ async function syncSettingsTableDiff(
     }
   }
 
-  // Update main settings row (including allowed_emails)
-  const prevAllowed = buildMergedAllowedEmails(prevState.settings, prevState.members, user?.email);
-  const nextAllowed = buildMergedAllowedEmails(nextState.settings, nextState.members, user?.email);
+  // Update main settings row
   const settingsChanged =
     JSON.stringify(serializeSettingsData(prevState.settings)) !==
-      JSON.stringify(serializeSettingsData(nextState.settings)) ||
-    JSON.stringify(prevAllowed) !== JSON.stringify(nextAllowed);
+    JSON.stringify(serializeSettingsData(nextState.settings));
 
   if (settingsChanged) {
     const nextMainData = { settings: serializeSettingsData(nextState.settings) };
@@ -1153,7 +1086,6 @@ async function syncSettingsTableDiff(
       .from(TABLE_BARNHEM_SETTINGS)
       .update({
         data: nextMainData,
-        allowed_emails: nextAllowed,
         updated_by: actorId,
       })
       .eq('id', MAIN_SETTINGS_ROW_ID)
@@ -1163,7 +1095,6 @@ async function syncSettingsTableDiff(
       const { error: insErr } = await client.from(TABLE_BARNHEM_SETTINGS).insert({
         id: MAIN_SETTINGS_ROW_ID,
         data: nextMainData,
-        allowed_emails: nextAllowed,
         created_by: actorId,
         updated_by: actorId,
       });
@@ -1172,28 +1103,11 @@ async function syncSettingsTableDiff(
   }
 }
 
-export async function checkSupabaseFoundationMembership(): Promise<boolean> {
-  const client = requireSupabaseClient();
-  const { data, error } = await client.rpc('barnhem_is_foundation_member');
-  if (error) {
-    throw formatSupabaseError('barnhem_is_foundation_member', 'RPC', error);
-  }
-  return Boolean(data);
-}
-
 export async function seedSupabaseIfEmpty(
   localState: AppState,
   user: CloudUser | null
 ): Promise<boolean> {
   const client = requireSupabaseClient();
-  if (user) {
-    const isAllowed = await checkSupabaseFoundationMembership();
-    if (!isAllowed) {
-      throw new Error(
-        `อีเมล ${user.email ?? '(ไม่ระบุ)'} ยังไม่อยู่ในรายการ allowed_emails ของ barnhem_settings.main (กรุณาล็อกอินด้วย ${MASTER_ADMIN_EMAIL} ก่อน หรือให้ผู้ดูแลเพิ่มอีเมลนี้ในระบบ)`
-      );
-    }
-  }
 
   // Check if barnhem_settings.main exists
   const { data: mainSettingsRows, error: settingsCheckErr } = await client
@@ -1222,23 +1136,17 @@ export async function seedSupabaseIfEmpty(
   }
 
   const hasExistingMembers = Array.isArray(existingMembers) && existingMembers.length > 0;
-  // On unauthenticated kiosk devices, never seed if any cloud members already exist (protect Lovable data)
+  // Never overwrite or re-seed if cloud members already exist
   if (!user && hasExistingMembers) {
     return false;
   }
 
   const actorId = user?.id || 'kiosk_pin_device';
-  const allowedEmails = buildMergedAllowedEmails(
-    localState.settings,
-    localState.members,
-    user?.email
-  );
 
-  // Insert barnhem_settings.main (deliberately not created by the SQL script)
+  // Insert barnhem_settings.main
   const { error: insMainErr } = await client.from(TABLE_BARNHEM_SETTINGS).insert({
     id: MAIN_SETTINGS_ROW_ID,
     data: { settings: serializeSettingsData(localState.settings) },
-    allowed_emails: allowedEmails,
     created_by: actorId,
     updated_by: actorId,
   });
@@ -1549,185 +1457,6 @@ export function subscribeFoundationCloud(
     cancelled = true;
     void client.removeChannel(channel);
   };
-}
-
-export interface LinkedKidCloudUpdate {
-  member: Member;
-  session: LinkedKidSession;
-}
-
-export function subscribeLinkedKidCloud(
-  user: CloudUser,
-  onKidUpdate: (update: LinkedKidCloudUpdate) => void,
-  onNotFound: () => void,
-  onSafeRecordsUpdate?: (patch: Partial<AppState>) => void,
-  onSettingsUpdate?: (settings: AppSettings) => void,
-  onSyncError?: (err: unknown) => void
-): () => void {
-  const email = normalizeEmail(user.email);
-  if (!email || !supabase) {
-    onNotFound();
-    return () => {};
-  }
-
-  const client = supabase;
-  let cancelled = false;
-
-  const init = async () => {
-    try {
-      const isAllowed = await checkSupabaseFoundationMembership();
-      if (!isAllowed || cancelled) {
-        onNotFound();
-        return;
-      }
-
-      const [membersRes, rewardsRes, settingsRes, supplyRes] = await Promise.all([
-        client.from(TABLE_BARNHEM_MEMBERS).select(BASE_ROW_COLUMNS),
-        client.from(TABLE_BARNHEM_REWARDS).select(BASE_ROW_COLUMNS),
-        client.from(TABLE_BARNHEM_SETTINGS).select(SETTINGS_ROW_COLUMNS),
-        client.from(TABLE_BARNHEM_SUPPLY_REQUESTS).select(BASE_ROW_COLUMNS),
-      ]);
-
-      if (cancelled) return;
-      if (membersRes.error) throw formatSupabaseError(TABLE_BARNHEM_MEMBERS, 'SELECT', membersRes.error);
-      if (rewardsRes.error) throw formatSupabaseError(TABLE_BARNHEM_REWARDS, 'SELECT', rewardsRes.error);
-      if (settingsRes.error) throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'SELECT', settingsRes.error);
-
-      const members = parseMembersRows((membersRes.data ?? []) as BarnhemMemberRow[]);
-      const matched = members.find(
-        (m) => normalizeEmail(m.linkedEmail) === email && m.role === 'kid'
-      ) ?? members.find((m) => normalizeEmail(m.linkedEmail) === email);
-
-      if (!matched) {
-        onNotFound();
-        return;
-      }
-
-      const mainRow = ((settingsRes.data ?? []) as BarnhemSettingsRow[]).find(
-        (r) => r.id === MAIN_SETTINGS_ROW_ID
-      );
-      const allowedEmails = mainRow?.allowed_emails ?? [email];
-
-      const session: LinkedKidSession = {
-        orgId: DEFAULT_ORG_ID,
-        memberDocId: matched.id,
-        memberId: matched.id,
-        email,
-        ownerUid: user.uid,
-        sharedEmails: allowedEmails,
-      };
-      onKidUpdate({ member: matched, session });
-
-      if (onSafeRecordsUpdate) {
-        const rewardsPatch = parseRewardsRows((rewardsRes.data ?? []) as BarnhemRewardRow[]);
-        const settingsRecs = parseSettingsRecordRows(
-          (settingsRes.data ?? []) as BarnhemSettingsRow[]
-        );
-        const cloudSupplyRequests = !supplyRes.error
-          ? parseSupplyRequestRows((supplyRes.data ?? []) as BarnhemSupplyRequestRow[])
-          : undefined;
-        onSafeRecordsUpdate({
-          announcements: settingsRecs.announcements ?? [],
-          polls: settingsRecs.polls ?? [],
-          trips: settingsRecs.trips ?? [],
-          ...(cloudSupplyRequests ? { supplyRequests: cloudSupplyRequests } : {}),
-          ...(rewardsPatch.shopItems ? { shopItems: rewardsPatch.shopItems } : {}),
-        });
-      }
-
-      if (onSettingsUpdate && mainRow) {
-        onSettingsUpdate(deserializeSettingsRow(mainRow));
-      }
-    } catch (err) {
-      if (!cancelled) {
-        console.error('Linked kid Supabase load error:', err);
-        onSyncError?.(err);
-        onNotFound();
-      }
-    }
-  };
-
-  void init();
-
-  const channel = client
-    .channel(`barnhem_kid_realtime_${user.id}`)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: TABLE_BARNHEM_MEMBERS },
-      () => {
-        if (!cancelled) void init();
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: TABLE_BARNHEM_REWARDS },
-      () => {
-        if (!cancelled) void init();
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: TABLE_BARNHEM_SUPPLY_REQUESTS },
-      () => {
-        if (!cancelled) void init();
-      }
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: TABLE_BARNHEM_SETTINGS },
-      () => {
-        if (!cancelled) void init();
-      }
-    )
-    .subscribe();
-
-  return () => {
-    cancelled = true;
-    void client.removeChannel(channel);
-  };
-}
-
-export async function syncLinkedKidSelfToCloud(
-  prevMember: Member,
-  nextMember: Member,
-  session: LinkedKidSession,
-  user: CloudUser
-): Promise<void> {
-  if (JSON.stringify(prevMember) === JSON.stringify(nextMember)) return;
-  const client = requireSupabaseClient();
-  const { error } = await client
-    .from(TABLE_BARNHEM_MEMBERS)
-    .update({
-      data: serializeMemberData(nextMember),
-      updated_by: user.id,
-    })
-    .eq('id', session.memberDocId);
-  if (error) {
-    throw formatSupabaseError(TABLE_BARNHEM_MEMBERS, 'UPDATE', error);
-  }
-}
-
-export async function syncLinkedKidPollVoteToCloud(
-  poll: SecretPoll,
-  _session: LinkedKidSession,
-  user: CloudUser
-): Promise<void> {
-  const client = requireSupabaseClient();
-  const cleanPoll = sanitizeSaturdayLatePenaltyPoll(poll).poll;
-  const rowId = `poll__${poll.id}`;
-  const { error } = await client
-    .from(TABLE_BARNHEM_SETTINGS)
-    .update({
-      data: {
-        recordType: 'poll',
-        payload: stripUndefined(cleanPoll as unknown as Record<string, unknown>),
-      },
-      updated_by: user.id,
-    })
-    .eq('id', rowId);
-  if (error) {
-    throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'UPDATE', error);
-  }
 }
 
 export async function testSupabaseConnection(): Promise<{

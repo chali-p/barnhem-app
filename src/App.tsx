@@ -2692,50 +2692,6 @@ export default function App() {
         </header>
       )}
 
-      {/* Global visible error alert banner when any Supabase fetch/save error occurs */}
-      {cloudSyncError && (
-        <div
-          role="alert"
-          className="no-print max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3"
-        >
-          <div className="rounded-2xl border-2 border-[#E69AAA] bg-[#FFF0F3] px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <span className="text-lg shrink-0" aria-hidden="true">
-                ⚠️
-              </span>
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-extrabold text-[#8B1D36]">
-                  {lang === 'th'
-                    ? 'แจ้งเตือนข้อผิดพลาดการเชื่อมต่อฐานข้อมูล Supabase'
-                    : 'Supabase Database Sync Error'}
-                </p>
-                <p className="text-xs text-[#6E1F32] break-words mt-0.5">{cloudSyncError}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {isSupabaseConfigured() && !state.settings.useOwnStorageOnly && (
-                <button
-                  type="button"
-                  disabled={cloudSyncing}
-                  onClick={() => void handlePullFromCloud()}
-                  className="min-h-[34px] rounded-xl border border-[#D48A9B] bg-white hover:bg-[#FFE4EA] px-3 py-1 text-xs font-extrabold text-[#8B1D36] cursor-pointer disabled:opacity-60"
-                >
-                  🔄 {lang === 'th' ? 'ลองซิงค์อีกครั้ง' : 'Retry Sync'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setCloudSyncError(null)}
-                aria-label={lang === 'th' ? 'ปิดการแจ้งเตือน' : 'Dismiss error'}
-                className="min-h-[34px] min-w-[34px] rounded-xl border border-[#F3B7C0] bg-white hover:bg-[#FFE4EA] px-2 py-1 text-xs font-extrabold text-[#8B1D36] cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Main Content Container */}
       {mode === 'nanny_2027' ? (
         <BarnhemNanny2027View

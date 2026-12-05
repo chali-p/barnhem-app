@@ -1107,7 +1107,6 @@ export const INITIAL_APP_STATE: AppState = {
     syncWebhookUrl: "https://script.google.com/macros/s/AKfycbyJlezdsfcbIEFa1YJeT24F35Kuwj78-21q2zPma9IdQTrlx-N6322vwIpNOXoIfTFrBw/exec", 
     returnHomeDriveUrl: RETURN_HOME_DRIVE_URL,
     creatorPins: ['9292', '1629'],
-    allowedEmails: ['barnhem.tscf@gmail.com'],
     isPublicHolidayToday: false,
     simulatedTimeIso: null,
     tutorMaxStarsPerKidPerDay: 10,

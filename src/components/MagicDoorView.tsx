@@ -357,9 +357,9 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     };
   }, []);
 
-  const isCloudAccountAuthorized = isSupabaseConfigured();
+  const supabaseConfigured = isSupabaseConfigured();
   const isMainCloudSyncActive = Boolean(
-    isCloudAccountAuthorized && !appState.settings.useOwnStorageOnly
+    supabaseConfigured && !appState.settings.useOwnStorageOnly
   );
   const openCloudSyncSettings = () => {
     setShowCloudSync(true);
@@ -1730,15 +1730,11 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             cloudUser={cloudUser}
             cloudSyncing={cloudSyncing}
             cloudSyncError={cloudSyncError}
-            isCloudAccountAuthorized={isCloudAccountAuthorized}
             state={appState}
             now={now}
             lang={lang}
             onForceSeedCloud={onForceSeedCloud}
             onPullFromCloud={onPullFromCloud}
-            onUpdateAllowedEmails={(nextEmails) =>
-              onUpdateSettings?.({ allowedEmails: nextEmails })
-            }
             onShowAlert={onShowAlert}
           />
         )}

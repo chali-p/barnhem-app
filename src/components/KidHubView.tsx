@@ -15,7 +15,6 @@ import {
   HealthProfile,
   KindnessCard,
   Language,
-  LinkedKidSession,
   LostFoundItem,
   Member,
   ModalAlertPayload,
@@ -128,9 +127,6 @@ interface KidHubViewProps {
   openedFromManager?: boolean;
   enableSelfieCheckIn0008?: boolean;
   syncWebhookUrl?: string;
-  linkedKidSession?: LinkedKidSession | null;
-  cloudUserEmail?: string | null;
-  onSignOutLinkedKid?: () => void;
   onBack: () => void;
   onNavigateShortcutMode?: (targetMode: Exclude<ShortcutTargetMode, 'timestamp_camera'>) => void;
   onUpdateKid: (kidId: string, updater: (prev: Member) => Member, eventLabel: string) => void;
@@ -212,9 +208,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   openedFromManager,
   enableSelfieCheckIn0008 = false,
   syncWebhookUrl,
-  linkedKidSession = null,
-  cloudUserEmail = null,
-  onSignOutLinkedKid,
   onBack,
   onNavigateShortcutMode,
   onUpdateKid,
@@ -255,7 +248,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
     null | { type: 'boss_stage' | 'g2_evening_phone' | 'computer_homework' }
   >(null);
 
-  const isKidSignedInWithEmail = true;
   const displayStars = kid.stars;
   const coinsEnabled = Boolean(settings?.enableCoinsAndPiggyBank);
   const teamStarConfig = getEffectiveTeamStarConfig(settings, now);
@@ -1935,18 +1927,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
       });
       return;
     }
-    if (!isKidSignedInWithEmail) {
-      onShowAlert({
-        icon: '🔒⭐',
-        title: lang === 'th' ? 'กรุณาล็อกอินอีเมลเพื่อปลดล็อกดาว (0 ⭐)' : 'Sign In with Email to Unlock Stars',
-        message:
-          lang === 'th'
-            ? 'ตัวละครที่ยังไม่ล็อกอิน ดาวจะอยู่ที่ 0 ⭐ ค่ะ เมื่อล็อกอินด้วยอีเมลแล้วจึงจะนำดาวที่สะสมมาแลกของในร้านมินิมาร์ทและออมสินได้ค่ะ'
-            : 'Stars remain at 0 ⭐ until you sign in with your email to access Minimart and piggy bank exchanges.',
-        tone: 'yellow',
-      });
-      return;
-    }
     if (kid.stars < eco.starToCoinStars) {
       onShowAlert({
         icon: '⭐',
@@ -2021,22 +2001,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
       return;
     }
     actionLockRef.current = { key: `buy_${item.id}`, at: nowMs };
-
-    if (!isKidSignedInWithEmail) {
-      onShowAlert({
-        icon: '🔒🏪',
-        title:
-          lang === 'th'
-            ? 'ล็อกอินอีเมลเพื่อปลดล็อกดาวช็อปปิ้งมินิมาร์ท!'
-            : 'Sign In to Unlock Stars & Minimart!',
-        message:
-          lang === 'th'
-            ? 'ตอนนี้ยอดดาวอยู่ที่ 0 ⭐ เพราะยังไม่ได้ล็อกอินอีเมลค่ะ เมื่อล็อกอินด้วย Google Email ของหนูแล้ว ดาวที่สะสมไว้จะปลดล็อกให้นำมาช็อปปิ้งที่ร้านมินิมาร์ทได้เลยค่ะ'
-            : 'Your stars are at 0 ⭐ until you sign in with your Google email to unlock Minimart shopping.',
-        tone: 'yellow',
-      });
-      return;
-    }
 
     if (kid.stars < item.priceStars) {
       onShowAlert({
@@ -4522,11 +4486,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                 <div className="rounded-2xl bg-[#FFF5BA] p-4 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-[#3D322C]">
-                      {lang === 'th'
-                        ? isKidSignedInWithEmail
-                          ? 'ยอดดาวคงเหลือ'
-                          : 'ยอดดาวคงเหลือ (ยังไม่ล็อกอินอีเมล)'
-                        : 'Current Balance'}
+                      {lang === 'th' ? 'ยอดดาวคงเหลือ' : 'Current Balance'}
                     </span>
                     <span className="text-2xl font-bold tabular-nums">⭐ {formatStarCount(displayStars)}</span>
                   </div>
@@ -4978,9 +4938,9 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     <button
                       type="button"
                       onClick={handleExchangeStarsToCoins}
-                      disabled={!isKidSignedInWithEmail || displayStars < eco.starToCoinStars}
+                      disabled={displayStars < eco.starToCoinStars}
                       className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                        isKidSignedInWithEmail && displayStars >= eco.starToCoinStars
+                        displayStars >= eco.starToCoinStars
                           ? 'bg-[#3D322C] hover:bg-[#2B221D] text-white cursor-pointer'
                           : 'bg-[#EADBC8] text-[#8C7A6B] cursor-not-allowed'
                       }`}
@@ -5024,11 +4984,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     <div className="rounded-2xl bg-[#FFF5BA] p-4 space-y-1.5">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-[#3D322C]">
-                          {lang === 'th'
-                            ? isKidSignedInWithEmail
-                              ? 'ยอดดาวคงเหลือของฉัน'
-                              : 'ยอดดาวคงเหลือ (ล็อกอินเพื่อปลดล็อก)'
-                            : 'My Current Star Balance'}
+                          {lang === 'th' ? 'ยอดดาวคงเหลือของฉัน' : 'My Current Star Balance'}
                         </span>
                         <span className="text-2xl font-bold tabular-nums">⭐ {formatStarCount(displayStars)}</span>
                       </div>
@@ -5094,13 +5050,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                   </div>
                 ) : (
                   <div className="relative rounded-3xl overflow-hidden">
-                    <div
-                      className={`space-y-4 transition-all duration-300 ${
-                        !isKidSignedInWithEmail
-                          ? 'filter grayscale-[85%] blur-[7px] opacity-70 pointer-events-none select-none min-h-[280px]'
-                          : ''
-                      }`}
-                    >
+                    <div className="space-y-4 transition-all duration-300">
                 {activeFestival && (shopFilter === 'all' || shopFilter === 'festival') && (
                   <div
                     className="rounded-2xl border-2 border-[#E6B8D0] px-4 py-2.5 text-xs text-[#3D322C] flex flex-wrap items-center justify-between gap-2"
@@ -5249,13 +5199,7 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
             {/* WARDROBE & 7 SCENES MODAL */}
             {subModal === 'wardrobe_modal' && (
               <div className="relative rounded-3xl overflow-hidden">
-                <div
-                  className={`space-y-5 transition-all duration-300 ${
-                    !isKidSignedInWithEmail
-                      ? 'filter grayscale-[85%] blur-[7px] opacity-70 pointer-events-none select-none min-h-[300px]'
-                      : ''
-                  }`}
-                >
+                <div className="space-y-5 transition-all duration-300">
                 {/* 7 Cover Locations Switcher */}
                 <div>
                   <h4 className="font-bold text-sm text-[#3D322C] mb-2">

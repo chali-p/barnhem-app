@@ -11,13 +11,11 @@ interface CloudSyncBannerProps {
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   cloudSyncError?: string | null;
-  isCloudAccountAuthorized?: boolean;
   state: AppState;
   now: Date;
   lang: Language;
   onForceSeedCloud: () => Promise<void>;
   onPullFromCloud?: () => Promise<void>;
-  onUpdateAllowedEmails?: (nextEmails: string[]) => void;
   onShowAlert: (payload: ModalAlertPayload) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
