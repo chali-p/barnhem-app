@@ -152,8 +152,10 @@ export const SHORTCUT_ENTRIES: ShortcutPinEntry[] = [
     emoji: '👕',
     titleTh: 'ตารางเวรตรวจชุดนักเรียน & ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน',
     titleEn: 'Uniform Check & iPad / Homework Roster',
-    summaryTh: 'ตรวจชุด 18:30–20:20 (อา–พฤ) · ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน จ–ศ 20:45–22:45 · อา. พี่กุ๊ก 18:15–21:00',
-    summaryEn: "Uniform check 18:30–20:20 (Sun–Thu) · iPad & Homework Mon–Fri 20:45–22:45 · Sun P'Kuk 18:15–21:00",
+    summaryTh:
+      'ตรวจชุด 18:30–20:20 (อา–พฤ) · ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน จ–ศ 20:45–22:45 · อา. พี่กุ๊ก 18:15–21:00 · ส. รับมือถือ 18:15–20:00',
+    summaryEn:
+      "Uniform 18:30–20:20 (Sun–Thu) · iPad & Homework Mon–Fri 20:45–22:45 · Sun P'Kuk 18:15–21:00 · Sat phone pickup 18:15–20:00",
     audience: 'guides_records',
     targetMode: 'evening_homework_duty',
     rowCls: 'border-[#E6D7C8] bg-[#FFFDF9]',

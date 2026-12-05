@@ -16,8 +16,8 @@ interface EveningDutyDayRow {
   dayEn: string;
   staffTh: string;
   staffEn: string;
-  uniformStatus: 'check' | 'skip' | 'freeday';
-  homeworkStatus: 'duty' | 'freeday';
+  uniformStatus: 'check' | 'skip' | 'none_saturday';
+  homeworkStatus: 'duty' | 'phone_pickup';
   homeworkTimeTh?: string;
   homeworkTimeEn?: string;
   specialNoteTh?: string;
@@ -101,10 +101,12 @@ const EVENING_DUTY_WEEKLY_ROWS: EveningDutyDayRow[] = [
     dayEn: 'Saturday',
     staffTh: 'Freeday',
     staffEn: 'Freeday',
-    uniformStatus: 'freeday',
-    homeworkStatus: 'freeday',
-    specialNoteTh: 'ว่าง / ไม่มีเวร',
-    specialNoteEn: 'Free Day / No duty',
+    uniformStatus: 'none_saturday',
+    homeworkStatus: 'phone_pickup',
+    homeworkTimeTh: '18:15–20:00 น.',
+    homeworkTimeEn: '18:15–20:00',
+    specialNoteTh: 'ว่าง / มารับมือถือได้',
+    specialNoteEn: 'Free Day / Evening phone pickup',
   },
 ];
 
@@ -115,16 +117,18 @@ function getUniformCellLabel(row: EveningDutyDayRow, lang: Language): string {
   if (row.uniformStatus === 'skip') {
     return lang === 'th' ? 'งดตรวจชุดนักเรียน' : 'No Uniform Check';
   }
-  return lang === 'th' ? 'Freeday (ว่าง / ไม่มีเวร)' : 'Freeday (No Duty)';
+  return lang === 'th' ? 'ไม่มีตรวจชุด' : 'No Uniform Check';
 }
 
 function getHomeworkCellLabel(row: EveningDutyDayRow, lang: Language): string {
-  if (row.homeworkStatus === 'duty') {
+  if (row.homeworkStatus === 'phone_pickup') {
     return lang === 'th'
-      ? `ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน ${row.homeworkTimeTh ?? ''}`.trim()
-      : `iPad & Homework Supervision ${row.homeworkTimeEn ?? ''}`.trim();
+      ? `มารับมือถือช่วงเย็นได้ ${row.homeworkTimeTh ?? '18:15–20:00 น.'}`
+      : `Evening Phone Pickup ${row.homeworkTimeEn ?? '18:15–20:00'}`;
   }
-  return lang === 'th' ? 'Freeday (ว่าง / ไม่มีเวร)' : 'Freeday (No Duty)';
+  return lang === 'th'
+    ? `ดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน ${row.homeworkTimeTh ?? ''}`.trim()
+    : `iPad & Homework Supervision ${row.homeworkTimeEn ?? ''}`.trim();
 }
 
 function drawRoundedRectPath(
@@ -347,55 +351,38 @@ async function renderDutyScheduleToDataUrl(orgName: string, lang: Language): Pro
     const uniformText =
       row.uniformStatus === 'check'
         ? `👕 ${getUniformCellLabel(row, lang)}`
-        : row.uniformStatus === 'skip'
-        ? `⛔ ${getUniformCellLabel(row, lang)}`
-        : `🎈 ${getUniformCellLabel(row, lang)}`;
+        : `⛔ ${getUniformCellLabel(row, lang)}`;
     drawCanvasPill(ctx, colStarts[2] + 18, centerY, uniformText, {
-      fill:
-        row.uniformStatus === 'check'
-          ? '#E8F9F1'
-          : row.uniformStatus === 'skip'
-          ? '#FFF0F3'
-          : '#F5F1EC',
-      stroke:
-        row.uniformStatus === 'check'
-          ? '#A2DCC4'
-          : row.uniformStatus === 'skip'
-          ? '#F0C6CF'
-          : '#E2D8CE',
-      textColor:
-        row.uniformStatus === 'check'
-          ? '#0E4B3E'
-          : row.uniformStatus === 'skip'
-          ? '#8B253E'
-          : '#6E5C52',
+      fill: row.uniformStatus === 'check' ? '#E8F9F1' : '#FFF0F3',
+      stroke: row.uniformStatus === 'check' ? '#A2DCC4' : '#F0C6CF',
+      textColor: row.uniformStatus === 'check' ? '#0E4B3E' : '#8B253E',
       font: `800 19px ${fontFamily}`,
       padX: 16,
       height: 44,
       radius: 13,
     });
 
-    // Col 4: iPad & Homework pill
+    // Col 4: iPad & Homework / Saturday Phone Pickup pill
     const hwText =
-      row.homeworkStatus === 'duty'
-        ? `${row.isSundayIpad ? '📱' : '📚'} ${getHomeworkCellLabel(row, lang)}`
-        : `🎈 ${getHomeworkCellLabel(row, lang)}`;
+      row.homeworkStatus === 'phone_pickup'
+        ? `📱 ${getHomeworkCellLabel(row, lang)}`
+        : `${row.isSundayIpad ? '📱' : '📚'} ${getHomeworkCellLabel(row, lang)}`;
     drawCanvasPill(ctx, colStarts[3] + 18, centerY, hwText, {
       fill:
-        row.homeworkStatus === 'freeday'
-          ? '#F5F1EC'
+        row.homeworkStatus === 'phone_pickup'
+          ? '#EBF6FF'
           : row.isSundayIpad
           ? '#FFF4D6'
           : '#F2ECFD',
       stroke:
-        row.homeworkStatus === 'freeday'
-          ? '#E2D8CE'
+        row.homeworkStatus === 'phone_pickup'
+          ? '#A7D3EC'
           : row.isSundayIpad
           ? '#EAC46A'
           : '#C9B9EE',
       textColor:
-        row.homeworkStatus === 'freeday'
-          ? '#6E5C52'
+        row.homeworkStatus === 'phone_pickup'
+          ? '#1E445C'
           : row.isSundayIpad
           ? '#6B4608'
           : '#432B78',
@@ -499,11 +486,18 @@ export const EveningHomeworkDutyView: React.FC<EveningHomeworkDutyViewProps> = (
 
   const liveActivityStatus = useMemo(() => {
     if (todayRow.dayIndex === 6) {
+      const inPickupWindow = minutesOfDay >= 18 * 60 + 15 && minutesOfDay <= 20 * 60;
       return {
-        emoji: '🎈',
-        labelTh: 'วันนี้วันเสาร์: Freeday (ว่าง / ไม่มีเวรตรวจชุดและดูแลไอแพดรวมถึงดูแลเด็กทำการบ้าน)',
-        labelEn: 'Today is Saturday: Freeday (No uniform check or iPad & homework duty)',
-        toneCls: 'border-[#E6D9CE] bg-[#FAF6F0] text-[#5B4B42]',
+        emoji: inPickupWindow ? '📱' : '🎈',
+        labelTh: inPickupWindow
+          ? 'ขณะนี้วันเสาร์ (18:15–20:00 น.): ไม่มีตรวจชุด · สามารถมารับมือถือช่วงเย็นได้ค่ะ'
+          : 'วันนี้วันเสาร์: Freeday (ไม่มีตรวจชุด · มารับมือถือช่วงเย็นได้ เวลา 18:15–20:00 น.)',
+        labelEn: inPickupWindow
+          ? 'Saturday Active Window (18:15–20:00): No uniform check · Evening phone pickup open'
+          : 'Today is Saturday: Freeday (No uniform check · Evening phone pickup 18:15–20:00)',
+        toneCls: inPickupWindow
+          ? 'border-[#A7D3EC] bg-[#EBF6FF] text-[#1E445C]'
+          : 'border-[#E6D9CE] bg-[#FAF6F0] text-[#5B4B42]',
       };
     }
 
@@ -793,21 +787,21 @@ export const EveningHomeworkDutyView: React.FC<EveningHomeworkDutyViewProps> = (
                             <span>👕</span>
                             <span>{getUniformCellLabel(row, lang)}</span>
                           </span>
-                        ) : row.uniformStatus === 'skip' ? (
+                        ) : (
                           <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#F0C6CF] bg-[#FFF0F3] px-3 py-1 text-xs font-extrabold text-[#8B253E]">
                             <span>⛔</span>
-                            <span>{getUniformCellLabel(row, lang)}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2D8CE] bg-[#F5F1EC] px-3 py-1 text-xs font-bold text-[#6E5C52]">
-                            <span>🎈</span>
                             <span>{getUniformCellLabel(row, lang)}</span>
                           </span>
                         )}
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        {row.homeworkStatus === 'duty' ? (
+                        {row.homeworkStatus === 'phone_pickup' ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#A7D3EC] bg-[#EBF6FF] px-3 py-1 text-xs font-extrabold text-[#1E445C] tabular-nums">
+                            <span>📱</span>
+                            <span>{getHomeworkCellLabel(row, lang)}</span>
+                          </span>
+                        ) : (
                           <span
                             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-extrabold tabular-nums ${
                               row.isSundayIpad
@@ -816,11 +810,6 @@ export const EveningHomeworkDutyView: React.FC<EveningHomeworkDutyViewProps> = (
                             }`}
                           >
                             <span>{row.isSundayIpad ? '📱' : '📚'}</span>
-                            <span>{getHomeworkCellLabel(row, lang)}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2D8CE] bg-[#F5F1EC] px-3 py-1 text-xs font-bold text-[#6E5C52]">
-                            <span>🎈</span>
                             <span>{getHomeworkCellLabel(row, lang)}</span>
                           </span>
                         )}
@@ -879,17 +868,17 @@ export const EveningHomeworkDutyView: React.FC<EveningHomeworkDutyViewProps> = (
                       <span className="inline-flex items-center gap-1 rounded-xl border border-[#A2DCC4] bg-[#E8F9F1] px-2.5 py-1 text-[11px] font-extrabold text-[#0E4B3E] tabular-nums">
                         👕 {getUniformCellLabel(row, lang)}
                       </span>
-                    ) : row.uniformStatus === 'skip' ? (
+                    ) : (
                       <span className="inline-flex items-center gap-1 rounded-xl border border-[#F0C6CF] bg-[#FFF0F3] px-2.5 py-1 text-[11px] font-extrabold text-[#8B253E]">
                         ⛔ {getUniformCellLabel(row, lang)}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-xl border border-[#E2D8CE] bg-[#F5F1EC] px-2.5 py-1 text-[11px] font-bold text-[#6E5C52]">
-                        🎈 {getUniformCellLabel(row, lang)}
-                      </span>
                     )}
 
-                    {row.homeworkStatus === 'duty' && (
+                    {row.homeworkStatus === 'phone_pickup' ? (
+                      <span className="inline-flex items-center gap-1 rounded-xl border border-[#A7D3EC] bg-[#EBF6FF] px-2.5 py-1 text-[11px] font-extrabold text-[#1E445C] tabular-nums">
+                        📱 {getHomeworkCellLabel(row, lang)}
+                      </span>
+                    ) : (
                       <span
                         className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-extrabold tabular-nums ${
                           row.isSundayIpad

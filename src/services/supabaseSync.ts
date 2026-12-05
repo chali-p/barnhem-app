@@ -43,6 +43,7 @@ export const TABLE_BARNHEM_SICK_REPORTS = 'barnhem_sick_reports';
 export const TABLE_BARNHEM_SNACK_BILLS = 'barnhem_snack_bills';
 export const TABLE_BARNHEM_SUPPLY_REQUESTS = 'barnhem_supply_requests';
 export const TABLE_BARNHEM_SETTINGS = 'barnhem_settings';
+export const TABLE_BARNHEM_AUDIT_LOGS = 'barnhem_audit_logs';
 
 export const MAIN_SETTINGS_ROW_ID = 'main';
 
@@ -1896,4 +1897,75 @@ export function subscribeNanny2027Realtime(
   };
 }
 
+export interface BarnhemAuditLogRow {
+  id: number;
+  table_name: string;
+  record_id: string;
+  action: 'INSERT' | 'UPDATE' | 'DELETE';
+  record_type?: string | null;
+  actor_uid?: string | null;
+  actor_email?: string | null;
+  old_data?: Record<string, unknown> | null;
+  new_data?: Record<string, unknown> | null;
+  changed_fields: string[];
+  changed_at: string;
+}
+
+export function subscribeBarnhemAuditLogs(
+  limit: number,
+  onUpdate: (logs: BarnhemAuditLogRow[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!supabase) return () => {};
+  const client = supabase;
+  let cancelled = false;
+  let currentLogs: BarnhemAuditLogRow[] = [];
+
+  const loadInitial = async () => {
+    try {
+      const { data, error } = await client
+        .from(TABLE_BARNHEM_AUDIT_LOGS)
+        .select(
+          'id, table_name, record_id, action, record_type, actor_uid, actor_email, old_data, new_data, changed_fields, changed_at'
+        )
+        .order('changed_at', { ascending: false })
+        .limit(limit);
+      if (cancelled) return;
+      if (error) {
+        onError?.(formatSupabaseError(TABLE_BARNHEM_AUDIT_LOGS, 'SELECT', error));
+        return;
+      }
+      currentLogs = (data ?? []) as BarnhemAuditLogRow[];
+      onUpdate(currentLogs);
+    } catch (err) {
+      if (!cancelled) onError?.(err);
+    }
+  };
+
+  void loadInitial();
+
+  const channel = client
+    .channel(`barnhem_audit_logs_rt_${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: TABLE_BARNHEM_AUDIT_LOGS },
+      (payload) => {
+        if (cancelled) return;
+        const inserted = payload.new as BarnhemAuditLogRow | undefined;
+        if (inserted && typeof inserted.id === 'number') {
+          currentLogs = [inserted, ...currentLogs.filter((l) => l.id !== inserted.id)].slice(
+            0,
+            limit
+          );
+          onUpdate(currentLogs);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    cancelled = true;
+    void client.removeChannel(channel);
+  };
+}
 
