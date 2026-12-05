@@ -252,11 +252,11 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
             <span>
               {isCloudAuthorizedForVotes
                 ? lang === 'th'
-                  ? `เชื่อมต่อหัวข้อโหวตออนไลน์แล้ว${cloudUserEmail ? ` (${cloudUserEmail})` : ''}`
-                  : `Online vote sync active${cloudUserEmail ? ` (${cloudUserEmail})` : ''}`
+                  ? 'ซิงค์หัวข้อโหวตแบบเรียลไทม์เปิดอยู่ (PIN 4 หลัก)'
+                  : 'Realtime secret poll sync active (4-Digit PIN)'
                 : lang === 'th'
-                ? 'โหมดดูหัวข้อจากคลาวด์ (กดรีเฟรชเพื่ออัปเดตล่าสุด)'
-                : 'Cloud board view (tap refresh for latest polls)'}
+                ? 'โหมดในเครื่องชั่วคราว (กดรีเฟรชเพื่อตรวจสอบล่าสุด)'
+                : 'Local mode (tap refresh to check latest polls)'}
             </span>
           </div>
 
@@ -275,24 +275,6 @@ export const KidSecretVoteView: React.FC<KidSecretVoteViewProps> = ({
                   : lang === 'th'
                   ? '🔄 รีเฟรชหัวข้อโหวต'
                   : '🔄 Refresh Polls'}
-              </button>
-            )}
-            {!isCloudAuthorizedForVotes && onConnectCloud && (
-              <button
-                type="button"
-                onClick={() => {
-                  void Promise.resolve(onConnectCloud()).catch((err) => {
-                    onShowAlert({
-                      icon: '⚠️',
-                      title: lang === 'th' ? 'เชื่อมต่อ Google ไม่สำเร็จ' : 'Google Sign-In Failed',
-                      message: err instanceof Error ? err.message : String(err),
-                      tone: 'pink',
-                    });
-                  });
-                }}
-                className="min-h-[34px] rounded-xl border border-[#C8B7EB] bg-white hover:bg-[#F4EFFE] px-3 py-1 text-xs font-extrabold text-[#473174] cursor-pointer whitespace-nowrap"
-              >
-                ☁️ {lang === 'th' ? 'เชื่อมต่อ Google Sync' : 'Connect Google Sync'}
               </button>
             )}
           </div>

@@ -55,12 +55,13 @@ export function subscribeMyRegistration(
     onUpdate(null);
     return () => {};
   }
+  const client = supabase;
   let cancelled = false;
   const rowId = `${REG_PREFIX}${uid}`;
 
   const load = async () => {
-    if (!supabase || cancelled) return;
-    const { data, error } = await supabase
+    if (cancelled) return;
+    const { data, error } = await client
       .from(TABLE_BARNHEM_SETTINGS)
       .select('id, data, updated_at')
       .eq('id', rowId)
@@ -75,8 +76,26 @@ export function subscribeMyRegistration(
   };
 
   void load();
+
+  const channel = client
+    .channel(`my_reg_rt_${uid}_${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: TABLE_BARNHEM_SETTINGS,
+        filter: `id=eq.${rowId}`,
+      },
+      () => {
+        if (!cancelled) void load();
+      }
+    )
+    .subscribe();
+
   return () => {
     cancelled = true;
+    void client.removeChannel(channel);
   };
 }
 
@@ -87,10 +106,11 @@ export function subscribeAllRegistrationsForAdmin(
     onUpdate([]);
     return () => {};
   }
+  const client = supabase;
   let cancelled = false;
   const load = async () => {
-    if (!supabase || cancelled) return;
-    const { data, error } = await supabase
+    if (cancelled) return;
+    const { data, error } = await client
       .from(TABLE_BARNHEM_SETTINGS)
       .select('id, data, updated_at')
       .like('id', `${REG_PREFIX}%`);
@@ -108,8 +128,32 @@ export function subscribeAllRegistrationsForAdmin(
   };
 
   void load();
+
+  const channel = client
+    .channel(`all_regs_rt_${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: TABLE_BARNHEM_SETTINGS,
+      },
+      (payload) => {
+        if (cancelled) return;
+        const changedId =
+          ((payload.new as { id?: string } | undefined)?.id ??
+            (payload.old as { id?: string } | undefined)?.id) ||
+          '';
+        if (changedId.startsWith(REG_PREFIX)) {
+          void load();
+        }
+      }
+    )
+    .subscribe();
+
   return () => {
     cancelled = true;
+    void client.removeChannel(channel);
   };
 }
 

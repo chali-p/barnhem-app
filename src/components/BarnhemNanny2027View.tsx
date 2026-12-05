@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudUser } from '../supabase';
+import { CloudUser, isSupabaseConfigured } from '../supabase';
 import {
   loadNanny2027FromSupabase,
   saveNanny2027ToSupabase,
@@ -215,7 +215,7 @@ export const BarnhemNanny2027View: React.FC<BarnhemNanny2027ViewProps> = ({
         };
         saveNanny2027StateLocal(withTs);
         lastRemoteUpdatedRef.current = withTs.lastUpdatedAt;
-        if (cloudUserRef.current) {
+        if (isSupabaseConfigured()) {
           void saveNanny2027ToSupabase(withTs, cloudUserRef.current).catch((err) => {
             console.warn('Nanny 2027 cloud save warning:', err);
           });
@@ -227,14 +227,14 @@ export const BarnhemNanny2027View: React.FC<BarnhemNanny2027ViewProps> = ({
   );
 
   const handlePushCloud = useCallback(async () => {
-    if (!cloudUserRef.current) {
+    if (!isSupabaseConfigured()) {
       onShowAlert({
         icon: '🔐',
-        title: lang === 'th' ? 'กรุณาเชื่อมต่อ Google ก่อน' : 'Sign In Required',
+        title: lang === 'th' ? 'ยังไม่ได้ตั้งค่า Supabase' : 'Supabase Not Configured',
         message:
           lang === 'th'
-            ? 'กรุณาเข้าสู่ระบบบัญชี Google ก่อนอัปโหลดขึ้น Supabase ค่ะ'
-            : 'Please sign in with Google before pushing to Supabase.',
+            ? 'กรุณาตรวจสอบการตั้งค่าคีย์ Supabase ก่อนอัปโหลดค่ะ'
+            : 'Please configure Supabase environment keys before pushing.',
         tone: 'yellow',
       });
       return;

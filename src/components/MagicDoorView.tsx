@@ -4,12 +4,8 @@ import {
   getShiftCoverageAtDateTime,
   getStaffScheduleForDate,
 } from '../data/staffSchedule';
-import { CloudUser, signOutCloud } from '../supabase';
-import {
-  isMasterAdminEmail,
-  MASTER_ADMIN_EMAIL,
-  subscribeNanny2027Realtime,
-} from '../services/supabaseSync';
+import { CloudUser, isSupabaseConfigured } from '../supabase';
+import { subscribeNanny2027Realtime } from '../services/supabaseSync';
 import {
   Announcement,
   AppState,
@@ -361,20 +357,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
     };
   }, []);
 
-  const allowedCloudEmails = Array.from(
-    new Set([
-      MASTER_ADMIN_EMAIL.toLowerCase(),
-      ...(appState.settings.allowedEmails ?? [])
-        .map((e) => e.trim().toLowerCase())
-        .filter(Boolean),
-    ])
-  );
-  const isCloudAccountAuthorized = Boolean(
-    cloudUser &&
-      (organizationName ||
-        isMasterAdminEmail(cloudUser.email) ||
-        allowedCloudEmails.includes((cloudUser.email ?? '').trim().toLowerCase()))
-  );
+  const isCloudAccountAuthorized = isSupabaseConfigured();
   const isMainCloudSyncActive = Boolean(
     isCloudAccountAuthorized && !appState.settings.useOwnStorageOnly
   );
@@ -1102,62 +1085,6 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                 </button>
               )}
 
-              {linkedKidSession && linkedKidMember ? (
-                <div className="rounded-2xl border-2 border-[#8FD4C6] bg-[#E8FAF6] p-3 flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-[#114A42]">
-                      {linkedKidMember.emoji}{' '}
-                      {lang === 'th'
-                        ? `สวัสดี น้อง${linkedKidMember.nickname} (${linkedKidSession.email})`
-                        : `Welcome, ${linkedKidMember.nickname} (${linkedKidSession.email})`}
-                    </div>
-                    <div className="text-[11px] text-[#215C52]">
-                      {lang === 'th'
-                        ? 'ตัวการ์ตูนและข้อมูลของคุณพร้อมซิงค์แบบเรียลไทม์แล้วค่ะ'
-                        : 'Your live cartoon character is synced and ready.'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {onOpenLinkedKid && (
-                      <button
-                        type="button"
-                        onClick={onOpenLinkedKid}
-                        className="min-h-[38px] rounded-xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-                      >
-                        ✨ {lang === 'th' ? 'เปิดดูตัวการ์ตูนของฉัน' : 'Open My Cartoon'}
-                      </button>
-                    )}
-                    {onSignOutLinkedKid && (
-                      <button
-                        type="button"
-                        onClick={onSignOutLinkedKid}
-                        className="min-h-[38px] rounded-xl border border-[#F3B7C0] bg-white hover:bg-[#FFF0F3] text-[#8B1D36] px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-                      >
-                        🚪 {lang === 'th' ? 'ออกจากระบบ' : 'Sign Out'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : cloudUser && !isMasterAdminEmail(cloudUser.email) && !organizationName ? (
-                <div className="rounded-2xl border border-[#F2DA84] bg-[#FFFBEB] p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E5311]">
-                  <span className="min-w-0">
-                    {cloudSyncing
-                      ? lang === 'th'
-                        ? `⏳ กำลังค้นหาตัวการ์ตูนของ ${cloudUser.email}...`
-                        : `⏳ Looking up character for ${cloudUser.email}...`
-                      : lang === 'th'
-                      ? `📧 ล็อกอินด้วย ${cloudUser.email} อยู่ (หากต้องการซิงค์ข้อมูลบ้านหลักข้ามแท็บเล็ตกับคอม กรุณาใช้บัญชี ${MASTER_ADMIN_EMAIL} หรือเพิ่มอีเมลในโปรไฟล์น้องค่ะ)`
-                      : `📧 Signed in as ${cloudUser.email} (Use ${MASTER_ADMIN_EMAIL} for house-wide sync, or link this email to a kid profile)`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void signOutCloud()}
-                    className="rounded-xl border border-[#E5C97B] bg-white hover:bg-[#FFF5CC] px-2.5 py-1 text-[11px] font-bold text-[#6E5311] cursor-pointer shrink-0"
-                  >
-                    {lang === 'th' ? 'เปลี่ยนบัญชี' : 'Switch Account'}
-                  </button>
-                </div>
-              ) : null}
             </form>
 
             {/* Right Column: Birthday Cake All-Day Celebration OR Normal Clock + Laundry + Staff Status */}
@@ -1479,18 +1406,13 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!isMainCloudSyncActive && !linkedKidSession && !appState.settings.useOwnStorageOnly && (
+            {!isMainCloudSyncActive && !appState.settings.useOwnStorageOnly && (
               <button
                 type="button"
                 onClick={openCloudSyncSettings}
                 className="rounded-xl border border-[#F2DA84] bg-[#FFFBEB] hover:bg-[#FFF3C4] px-2.5 py-1 text-[11px] font-extrabold text-[#7A5411] cursor-pointer whitespace-nowrap"
-                title={
-                  lang === 'th'
-                    ? 'เครื่องนี้ยังไม่ได้เชื่อม Google Cloud Sync ข้อมูลจึงยังไม่เด้งไปเครื่องอื่น'
-                    : 'Device is not connected to Cloud Sync'
-                }
               >
-                📴 {lang === 'th' ? 'ยังไม่ซิงค์ข้ามเครื่อง · เชื่อมต่อ' : 'Offline · Connect Sync'}
+                ⚠️ {lang === 'th' ? 'ยังไม่พบคีย์ Supabase · ตรวจสอบ' : 'Supabase Not Configured'}
               </button>
             )}
             {isMainCloudSyncActive && onPullFromCloud && (
@@ -1789,19 +1711,15 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                   : 'Cloud Sync Error · Tap to Retry'
                 : isMainCloudSyncActive
                 ? lang === 'th'
-                  ? `ซิงค์ข้ามเครื่องเปิดอยู่ (${cloudUser?.email})`
-                  : `Cloud Sync Active (${cloudUser?.email})`
-                : cloudUser && !isCloudAccountAuthorized && !linkedKidSession
-                ? lang === 'th'
-                  ? `บัญชี ${cloudUser.email} ยังไม่ได้ซิงค์บ้านหลัก · แตะเพื่อเปลี่ยน`
-                  : `${cloudUser.email} not syncing main house`
+                  ? 'ซิงค์เรียลไทม์เปิดอยู่ (ภายในองค์กร · PIN 4 หลัก)'
+                  : 'Supabase Realtime Active (Internal · 4-Digit PIN)'
                 : appState.settings.useOwnStorageOnly
                 ? lang === 'th'
-                  ? 'โหมดเก็บข้อมูลองค์กรเอง (Cloud Sync)'
-                  : 'Own Org Storage (Cloud Sync)'
+                  ? 'โหมดเก็บข้อมูลในเครื่องชั่วคราว'
+                  : 'Local Storage Mode'
                 : lang === 'th'
-                ? 'ยังไม่เชื่อม Cloud Sync (ข้อมูลอยู่แค่ในเครื่องนี้) · แตะเพื่อเชื่อมต่อ'
-                : 'Cloud Sync Off (Local Only) · Tap to Connect'}
+                ? 'ยังไม่ได้ตั้งค่าคีย์ Supabase · แตะเพื่อตรวจสอบ'
+                : 'Supabase Key Missing · Tap to Check'}
             </span>
             <span>{showCloudSync ? '⌃' : '⌄'}</span>
           </button>
@@ -3577,10 +3495,10 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                 setTrashConfirmTarget(null);
                 setTrashPinInput('');
                 const syncNote =
-                  !isMainCloudSyncActive && !linkedKidSession && !appState.settings.useOwnStorageOnly
+                  !isMainCloudSyncActive && !appState.settings.useOwnStorageOnly
                     ? lang === 'th'
-                      ? `\n\n⚠️ หมายเหตุ: เครื่องนี้ยังไม่ได้เชื่อมต่อ Cloud Sync (${MASTER_ADMIN_EMAIL}) สถานะจะบันทึกเฉพาะในเครื่องนี้ ยังไม่เด้งไปเครื่องอื่นค่ะ`
-                      : `\n\n⚠️ Note: This device is not connected to Cloud Sync (${MASTER_ADMIN_EMAIL}). Saved locally only.`
+                      ? '\n\n⚠️ หมายเหตุ: ยังไม่ได้ตั้งค่าคีย์เชื่อมต่อ Supabase ระบบจึงบันทึกเฉพาะในเครื่องนี้ค่ะ'
+                      : '\n\n⚠️ Note: Supabase key is not configured. Saved locally only.'
                     : cloudSyncError
                     ? lang === 'th'
                       ? '\n\n⚠️ ขณะนี้คลาวด์เชื่อมต่อขัดข้องชั่วคราว ระบบบันทึกในเครื่องไว้แล้ว และจะพยายามซิงค์ให้อัตโนมัติเมื่อออนไลน์ค่ะ'

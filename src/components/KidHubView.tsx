@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COVER_SCENES } from '../data/initialData';
-import { signInWithGoogleCloud } from '../supabase';
 import {
   Announcement,
   AppSettings,
@@ -252,28 +251,19 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
   const [dmText, setDmText] = useState('');
   const [dmTripId, setDmTripId] = useState<string>('');
   const [mySpaceForm, setMySpaceForm] = useState(kid.mySpace);
-  const [linkedEmailForm, setLinkedEmailForm] = useState(kid.linkedEmail ?? '');
-  const [emailLoginBusy, setEmailLoginBusy] = useState(false);
   const [pinRequestAction, setPinRequestAction] = useState<
     null | { type: 'boss_stage' | 'g2_evening_phone' | 'computer_homework' }
   >(null);
 
-  const isKidSignedInWithEmail =
-    Boolean(linkedKidSession && linkedKidSession.memberId === kid.id) ||
-    Boolean(
-      cloudUserEmail &&
-        kid.linkedEmail &&
-        cloudUserEmail.trim().toLowerCase() === kid.linkedEmail.trim().toLowerCase()
-    );
-  const displayStars = isKidSignedInWithEmail ? kid.stars : 0;
+  const isKidSignedInWithEmail = true;
+  const displayStars = kid.stars;
   const coinsEnabled = Boolean(settings?.enableCoinsAndPiggyBank);
   const teamStarConfig = getEffectiveTeamStarConfig(settings, now);
   const starBreakdown = getKidStarBreakdown(kid, teamStarConfig);
 
   useEffect(() => {
-    setLinkedEmailForm(kid.linkedEmail ?? '');
     setMySpaceForm(kid.mySpace);
-  }, [kid.id, kid.linkedEmail, kid.mySpace]);
+  }, [kid.id, kid.mySpace]);
 
   // Health profile editor state
   const [healthForm, setHealthForm] = useState<HealthProfile>(
@@ -2432,15 +2422,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
               ? 'กลับหน้าแรก'
               : 'Back to Home'}
           </button>
-
-          {linkedKidSession && (
-            <span className="inline-flex items-center gap-1 rounded-2xl border border-[#8FD4C6] bg-[#E8FAF6] px-2.5 py-1 text-[11px] font-extrabold text-[#114A42]">
-              <span>☁️</span>
-              <span className="truncate max-w-[160px] sm:max-w-none">
-                {cloudUserEmail || linkedKidSession.email}
-              </span>
-            </span>
-          )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap text-xs sm:text-sm font-semibold text-[#6E5C52]">
@@ -2537,34 +2518,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
               >
                 🏪 {lang === 'th' ? 'ร้านมินิมาร์ท (แลกดาว)' : 'Minimart & Rewards'}
               </button>
-              {!isKidSignedInWithEmail && kid.linkedEmail && (
-                <button
-                  type="button"
-                  disabled={emailLoginBusy}
-                  onClick={async () => {
-                    setEmailLoginBusy(true);
-                    try {
-                      await signInWithGoogleCloud();
-                    } catch (err) {
-                      onShowAlert({
-                        icon: '⚠️',
-                        title: lang === 'th' ? 'เข้าสู่ระบบ Google ไม่สำเร็จ' : 'Google Sign-In Failed',
-                        message: err instanceof Error ? err.message : String(err),
-                        tone: 'pink',
-                      });
-                    } finally {
-                      setEmailLoginBusy(false);
-                    }
-                  }}
-                  className="min-h-[42px] rounded-xl bg-white hover:bg-[#F5FBFA] border border-[#8FD4C6] px-3.5 py-2 text-xs font-extrabold text-[#114A42] cursor-pointer disabled:opacity-60"
-                >
-                  {emailLoginBusy
-                    ? '⏳...'
-                    : lang === 'th'
-                    ? '📧 ล็อกอินอีเมลเพื่อใช้ดาว'
-                    : '📧 Sign In Email'}
-                </button>
-              )}
             </div>
           </section>
 
@@ -2926,20 +2879,13 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                         type="button"
                         onClick={() => {
                           setMySpaceForm(kid.mySpace);
-                          setLinkedEmailForm(kid.linkedEmail ?? '');
                           setSubModal('profile_modal');
                         }}
                         className="min-h-[52px] rounded-xl border border-[#A7D3EC] bg-[#EEF6FF] hover:bg-[#DFEEFF] px-3 py-2 text-left flex items-center gap-2 text-xs font-bold text-[#1E445C] cursor-pointer"
                       >
-                        <span className="text-lg">{kid.linkedEmail ? '✅' : '📧'}</span>
+                        <span className="text-lg">🩷</span>
                         <span className="truncate">
-                          {kid.linkedEmail
-                            ? lang === 'th'
-                              ? 'พื้นที่ของฉัน / อีเมลซิงค์'
-                              : 'My Space / Email'
-                            : lang === 'th'
-                            ? 'พื้นที่ของฉัน & ผูกอีเมล'
-                            : 'My Space & Email'}
+                          {lang === 'th' ? 'พื้นที่ของฉัน & ข้อมูลส่วนตัว' : 'My Space & Profile'}
                         </span>
                       </button>
 
@@ -3147,17 +3093,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                         <span>🧸</span>
                         <span className="truncate">{lang === 'th' ? 'ประวัติดาว & ขนม' : 'Star Log'}</span>
                       </button>
-
-                      {linkedKidSession && onSignOutLinkedKid && (
-                        <button
-                          type="button"
-                          onClick={onSignOutLinkedKid}
-                          className="min-h-[48px] rounded-xl border border-[#F3B7C0] bg-[#FFF0F3] hover:bg-[#FFE0E7] px-3 py-2 text-left flex items-center gap-2 text-xs font-bold text-[#8B1D36] cursor-pointer"
-                        >
-                          <span>🚪</span>
-                          <span className="truncate">{lang === 'th' ? 'ออกจากระบบบัญชี Google' : 'Sign Out'}</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -4848,85 +4783,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                   </div>
                 </div>
 
-                {/* Linked Google Email for Real-Time Personal Device Sync (Top of Profile Modal) */}
-                <div className="rounded-2xl border-2 border-[#8FD4C6] bg-[#F2FCF9] p-4 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-extrabold text-[#114A42]">
-                      📧{' '}
-                      {lang === 'th'
-                        ? 'อีเมล Google ของฉัน (ซิงค์ตัวการ์ตูน Real-time)'
-                        : 'My Google Email (Real-Time Avatar Sync)'}
-                    </div>
-                    {kid.linkedEmail && (
-                      <span className="rounded-xl bg-[#D5F5ED] border border-[#8FD4C6] px-2.5 py-0.5 text-[11px] font-bold text-[#114A42]">
-                        ✅ {lang === 'th' ? `ผูกแล้ว: ${kid.linkedEmail}` : `Linked: ${kid.linkedEmail}`}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#2E5E56] leading-relaxed">
-                    {lang === 'th'
-                      ? 'ใส่อีเมล Google (Gmail) ของหนูไว้ที่นี่ เมื่อหนูล็อกอินด้วยอีเมลนี้บนมือถือหรือแท็บเล็ตส่วนตัว ภาพตัวการ์ตูนจะปลดล็อกเป็นสีสดใสซิงค์แบบเรียลไทม์'
-                      : 'Save your Google email here. Sign in with this email on your phone to unlock full-color live avatar sync.'}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="email"
-                      maxLength={200}
-                      value={linkedEmailForm}
-                      onChange={(e) => setLinkedEmailForm(e.target.value)}
-                      placeholder="example@gmail.com"
-                      className="flex-1 min-w-[200px] rounded-xl border border-[#B5E5DC] bg-white px-3 py-2 text-sm text-[#3D322C] focus:outline-none focus:ring-2 focus:ring-[#8FD4C6]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const clean = linkedEmailForm.trim().toLowerCase();
-                        if (clean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
-                          onShowAlert({
-                            icon: '⚠️',
-                            title: lang === 'th' ? 'รูปแบบอีเมลไม่ถูกต้อง' : 'Invalid Email Format',
-                            message:
-                              lang === 'th'
-                                ? 'กรุณากรอกอีเมลให้ถูกต้อง เช่น nong@gmail.com'
-                                : 'Please enter a valid email address.',
-                            tone: 'pink',
-                          });
-                          return;
-                        }
-                        onUpdateKid(
-                          kid.id,
-                          (prev) => ({
-                            ...prev,
-                            linkedEmail: clean || undefined,
-                          }),
-                          clean ? `Link Kid Email (${kid.nickname})` : `Unlink Kid Email (${kid.nickname})`
-                        );
-                        onShowAlert({
-                          icon: clean ? '📧✅' : '🔓',
-                          title: clean
-                            ? lang === 'th'
-                              ? 'บันทึกอีเมลซิงค์ตัวการ์ตูนแล้ว!'
-                              : 'Google Email Linked!'
-                            : lang === 'th'
-                            ? 'ยกเลิกการผูกอีเมลแล้ว'
-                            : 'Email Unlinked',
-                          message: clean
-                            ? lang === 'th'
-                              ? `ผูกอีเมล ${clean} ให้น้อง${kid.nickname} แล้ว! เมื่อล็อกอินด้วยอีเมลนี้บนมือถือส่วนตัวจะเห็นตัวการ์ตูนทันทีค่ะ`
-                              : `Linked ${clean}. Sign in with this Google account on your own device to view your live cartoon character.`
-                            : lang === 'th'
-                            ? 'นำอีเมลออกจากโปรไฟล์แล้วค่ะ'
-                            : 'Removed linked email from profile.',
-                          tone: 'mint',
-                        });
-                      }}
-                      className="min-h-[40px] rounded-xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
-                    >
-                      💾 {lang === 'th' ? 'บันทึกอีเมลนี้' : 'Save Email'}
-                    </button>
-                  </div>
-                </div>
-
                 {visitingBuddy && (
                   <div className="rounded-2xl border border-[#9CD6CE] bg-[#EFFAF8] px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#214F4B]">
                     <span className="font-bold">
@@ -5066,48 +4922,31 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const cleanEmail = linkedEmailForm.trim().toLowerCase();
-                      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-                        onShowAlert({
-                          icon: '⚠️',
-                          title: lang === 'th' ? 'รูปแบบอีเมลไม่ถูกต้อง' : 'Invalid Email Format',
-                          message:
-                            lang === 'th'
-                              ? 'กรุณากรอกอีเมลให้ถูกต้อง เช่น nong@gmail.com (หรือเว้นว่างไว้)'
-                              : 'Please enter a valid email or leave blank.',
-                          tone: 'pink',
-                        });
-                        return;
-                      }
                       onUpdateKid(
                         kid.id,
                         (prev) => ({
                           ...prev,
-                          linkedEmail: cleanEmail || undefined,
                           mySpace: {
                             ...mySpaceForm,
                             ...(prev.mySpace?.activeGift ? { activeGift: prev.mySpace.activeGift } : {}),
                           },
                         }),
-                        'Save My Space & Profile Email'
+                        'Save My Space & Profile'
                       );
                       setSubModal(null);
                       onShowAlert({
                         icon: '🩷',
                         title: lang === 'th' ? 'บันทึกโปรไฟล์ & พื้นที่ของฉันแล้ว!' : 'Profile & My Space Saved!',
-                        message: cleanEmail
-                          ? lang === 'th'
-                            ? `บันทึกข้อมูลส่วนตัวและผูกอีเมล ${cleanEmail} เรียบร้อยจ้า`
-                            : `Profile and linked email ${cleanEmail} saved!`
-                          : lang === 'th'
-                          ? 'บันทึกข้อมูลส่วนตัวในพื้นที่ของฉันเรียบร้อยจ้า'
-                          : 'Your personal notebook has been updated!',
+                        message:
+                          lang === 'th'
+                            ? 'บันทึกข้อมูลส่วนตัวในพื้นที่ของฉันเรียบร้อยจ้า'
+                            : 'Your personal notebook has been updated!',
                         tone: 'pink',
                       });
                     }}
                     className="w-full min-h-[48px] rounded-2xl bg-[#FADADD] hover:bg-[#F5C7CE] border border-[#EC9BAE] text-[#5B1D2C] font-bold cursor-pointer transition-colors"
                   >
-                    💾 {lang === 'th' ? 'บันทึกข้อมูลพื้นที่ของฉัน & อีเมล' : 'Save My Space & Email'}
+                    💾 {lang === 'th' ? 'บันทึกข้อมูลพื้นที่ของฉัน' : 'Save My Space'}
                   </button>
                 </div>
               </div>
@@ -5116,61 +4955,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
             {/* SHOP MODAL */}
             {subModal === 'shop_modal' && (
               <div className="space-y-4">
-                {!isKidSignedInWithEmail && (
-                  <div className="rounded-2xl border-2 border-[#F2C36B] bg-gradient-to-r from-[#FFF6D6] via-[#FFF9E6] to-[#FFF2C2] p-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-0.5 text-xs text-[#6E4500] min-w-0 flex-1">
-                      <div className="font-extrabold text-sm">
-                        🔒{' '}
-                        {lang === 'th'
-                          ? 'ดาวอยู่ที่ 0 ⭐ จนกว่าจะล็อกอินอีเมล'
-                          : 'Stars stay at 0 ⭐ until Email Sign-In'}
-                      </div>
-                      <div>
-                        {lang === 'th'
-                          ? 'เมื่อล็อกอินแล้ว ดาวที่สะสมไว้จะขึ้นอัตโนมัติ สามารถนำดาวมาช็อปปิ้งที่ร้านมินิมาร์ทและแลกของรางวัลได้ค่ะ'
-                          : 'Sign in with your email to unlock your stars automatically and shop at the foundation minimart!'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={emailLoginBusy}
-                      onClick={async () => {
-                        if (!kid.linkedEmail) {
-                          setMySpaceForm(kid.mySpace);
-                          setLinkedEmailForm('');
-                          setSubModal('profile_modal');
-                          return;
-                        }
-                        setEmailLoginBusy(true);
-                        try {
-                          await signInWithGoogleCloud();
-                        } catch (err) {
-                          onShowAlert({
-                            icon: '⚠️',
-                            title: lang === 'th' ? 'เข้าสู่ระบบ Google ไม่สำเร็จ' : 'Google Sign-In Failed',
-                            message: err instanceof Error ? err.message : String(err),
-                            tone: 'pink',
-                          });
-                        } finally {
-                          setEmailLoginBusy(false);
-                        }
-                      }}
-                      className="min-h-[38px] rounded-xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-3.5 py-1.5 text-xs font-extrabold cursor-pointer whitespace-nowrap disabled:opacity-60"
-                    >
-                      {!kid.linkedEmail
-                        ? lang === 'th'
-                          ? '📧 เพิ่มอีเมลของหนู'
-                          : '📧 Add My Email'
-                        : emailLoginBusy
-                        ? lang === 'th'
-                          ? 'กำลังเปิด Google...'
-                          : 'Signing in...'
-                        : lang === 'th'
-                        ? '🔑 ล็อกอินอีเมลปลดล็อกดาว'
-                        : '🔑 Sign In with Email'}
-                    </button>
-                  </div>
-                )}
 
                 <div className="rounded-2xl border border-[#D4F0F0] bg-[#D4F0F0]/55 px-4 py-2.5 text-xs font-semibold text-[#214F4B] flex flex-wrap items-center justify-between gap-2">
                   <span>
@@ -5457,63 +5241,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                     })}
                 </div>
                     </div>
-                    {!isKidSignedInWithEmail && (
-                      <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-[#2D2522]/15">
-                        <div className="max-w-md w-full rounded-[26px] border-2 border-white/95 bg-[#FFFDF9]/94 backdrop-blur-md p-5 text-center shadow-lg space-y-2.5">
-                          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F2EDE9] border border-[#DFD3C8] px-3 py-1 text-[11px] font-extrabold text-[#4D3E36]">
-                            <span>🔒</span>
-                            <span>
-                              {lang === 'th'
-                                ? 'ปิดภาพสินค้าร้านมินิมาร์ท & ไอเทมต่างๆ ชั่วคราว'
-                                : 'Minimart Items & Photos Locked'}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#5E4E45] leading-relaxed">
-                            {lang === 'th'
-                              ? 'ล็อกอินด้วยอีเมลของหนูเพื่อเปิดดูภาพขนม ของรางวัล และไอเทมแต่งตัวแบบเต็มรูปแบบค่ะ'
-                              : 'Sign in with your Google email to unlock minimart product photos, items, and rewards.'}
-                          </p>
-                          <button
-                            type="button"
-                            disabled={emailLoginBusy}
-                            onClick={async () => {
-                              if (!kid.linkedEmail) {
-                                setMySpaceForm(kid.mySpace);
-                                setLinkedEmailForm('');
-                                setSubModal('profile_modal');
-                                return;
-                              }
-                              setEmailLoginBusy(true);
-                              try {
-                                await signInWithGoogleCloud();
-                              } catch (err) {
-                                onShowAlert({
-                                  icon: '⚠️',
-                                  title: lang === 'th' ? 'เข้าสู่ระบบ Google ไม่สำเร็จ' : 'Google Sign-In Failed',
-                                  message: err instanceof Error ? err.message : String(err),
-                                  tone: 'pink',
-                                });
-                              } finally {
-                                setEmailLoginBusy(false);
-                              }
-                            }}
-                            className="min-h-[40px] rounded-2xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-4 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                          >
-                            {!kid.linkedEmail
-                              ? lang === 'th'
-                                ? '📧 เพิ่มอีเมลของหนู'
-                                : '📧 Add My Email'
-                              : emailLoginBusy
-                              ? lang === 'th'
-                                ? 'กำลังเปิด Google...'
-                                : 'Signing in...'
-                              : lang === 'th'
-                              ? '🔑 ล็อกอินอีเมลเปิดร้านค้า'
-                              : '🔑 Sign In to Unlock Shop'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 )}
               </div>
@@ -5895,63 +5622,6 @@ export const KidHubView: React.FC<KidHubViewProps> = ({
                   </div>
                 </div>
                 </div>
-                {!isKidSignedInWithEmail && (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-[#2D2522]/15">
-                    <div className="max-w-md w-full rounded-[26px] border-2 border-white/95 bg-[#FFFDF9]/94 backdrop-blur-md p-5 text-center shadow-lg space-y-2.5">
-                      <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F2EDE9] border border-[#DFD3C8] px-3 py-1 text-[11px] font-extrabold text-[#4D3E36]">
-                        <span>🔒</span>
-                        <span>
-                          {lang === 'th'
-                            ? 'ปิดภาพชุดแต่งตัวและไอเทมต่างๆ ชั่วคราว'
-                            : 'Wardrobe & Items Locked'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#5E4E45] leading-relaxed">
-                        {lang === 'th'
-                          ? 'ล็อกอินด้วยอีเมลของหนูเพื่อเปิดดูภาพชุดแต่งตัว ไอเทมสะสม และฉากหลังทั้งหมดแบบสีสดใสค่ะ'
-                          : 'Sign in with your Google email to view outfits, collectible items, and scenes.'}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={emailLoginBusy}
-                        onClick={async () => {
-                          if (!kid.linkedEmail) {
-                            setMySpaceForm(kid.mySpace);
-                            setLinkedEmailForm('');
-                            setSubModal('profile_modal');
-                            return;
-                          }
-                          setEmailLoginBusy(true);
-                          try {
-                            await signInWithGoogleCloud();
-                          } catch (err) {
-                            onShowAlert({
-                              icon: '⚠️',
-                              title: lang === 'th' ? 'เข้าสู่ระบบ Google ไม่สำเร็จ' : 'Google Sign-In Failed',
-                              message: err instanceof Error ? err.message : String(err),
-                              tone: 'pink',
-                            });
-                          } finally {
-                            setEmailLoginBusy(false);
-                          }
-                        }}
-                        className="min-h-[40px] rounded-2xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-4 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                      >
-                        {!kid.linkedEmail
-                          ? lang === 'th'
-                            ? '📧 เพิ่มอีเมลของหนู'
-                            : '📧 Add My Email'
-                          : emailLoginBusy
-                          ? lang === 'th'
-                            ? 'กำลังเปิด Google...'
-                            : 'Signing in...'
-                          : lang === 'th'
-                          ? '🔑 ล็อกอินอีเมลเปิดตู้แต่งตัว'
-                          : '🔑 Sign In to Unlock Wardrobe'}
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

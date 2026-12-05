@@ -1052,9 +1052,10 @@ async function syncJsonTableDiff(
 async function syncSettingsTableDiff(
   prevState: AppState,
   nextState: AppState,
-  user: CloudUser
+  user: CloudUser | null
 ): Promise<void> {
   const client = requireSupabaseClient();
+  const actorId = user?.id || 'kiosk_pin_device';
   const prevRecs = buildSettingsRecordsMap(prevState);
   const nextRecs = buildSettingsRecordsMap(nextState);
 
@@ -1073,8 +1074,8 @@ async function syncSettingsTableDiff(
       toInsert.push({
         id,
         data: nextData,
-        created_by: user.id,
-        updated_by: user.id,
+        created_by: actorId,
+        updated_by: actorId,
       });
     } else if (JSON.stringify(prevData) !== JSON.stringify(nextData)) {
       toUpdate.push({ id, data: nextData });
@@ -1097,7 +1098,7 @@ async function syncSettingsTableDiff(
           for (const item of chunk) {
             const { error: updErr } = await client
               .from(TABLE_BARNHEM_SETTINGS)
-              .update({ data: item.data, updated_by: user.id })
+              .update({ data: item.data, updated_by: actorId })
               .eq('id', item.id);
             if (updErr) throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'UPDATE', updErr);
           }
@@ -1111,7 +1112,7 @@ async function syncSettingsTableDiff(
   for (const item of toUpdate) {
     const { data: updatedRows, error } = await client
       .from(TABLE_BARNHEM_SETTINGS)
-      .update({ data: item.data, updated_by: user.id })
+      .update({ data: item.data, updated_by: actorId })
       .eq('id', item.id)
       .select('id');
     if (error) throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'UPDATE', error);
@@ -1119,8 +1120,8 @@ async function syncSettingsTableDiff(
       const { error: insErr } = await client.from(TABLE_BARNHEM_SETTINGS).insert({
         id: item.id,
         data: item.data,
-        created_by: user.id,
-        updated_by: user.id,
+        created_by: actorId,
+        updated_by: actorId,
       });
       if (insErr) throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'INSERT', insErr);
     }
@@ -1139,8 +1140,8 @@ async function syncSettingsTableDiff(
   }
 
   // Update main settings row (including allowed_emails)
-  const prevAllowed = buildMergedAllowedEmails(prevState.settings, prevState.members, user.email);
-  const nextAllowed = buildMergedAllowedEmails(nextState.settings, nextState.members, user.email);
+  const prevAllowed = buildMergedAllowedEmails(prevState.settings, prevState.members, user?.email);
+  const nextAllowed = buildMergedAllowedEmails(nextState.settings, nextState.members, user?.email);
   const settingsChanged =
     JSON.stringify(serializeSettingsData(prevState.settings)) !==
       JSON.stringify(serializeSettingsData(nextState.settings)) ||
@@ -1153,7 +1154,7 @@ async function syncSettingsTableDiff(
       .update({
         data: nextMainData,
         allowed_emails: nextAllowed,
-        updated_by: user.id,
+        updated_by: actorId,
       })
       .eq('id', MAIN_SETTINGS_ROW_ID)
       .select('id');
@@ -1163,8 +1164,8 @@ async function syncSettingsTableDiff(
         id: MAIN_SETTINGS_ROW_ID,
         data: nextMainData,
         allowed_emails: nextAllowed,
-        created_by: user.id,
-        updated_by: user.id,
+        created_by: actorId,
+        updated_by: actorId,
       });
       if (insErr) throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'INSERT', insErr);
     }
@@ -1182,14 +1183,16 @@ export async function checkSupabaseFoundationMembership(): Promise<boolean> {
 
 export async function seedSupabaseIfEmpty(
   localState: AppState,
-  user: CloudUser
+  user: CloudUser | null
 ): Promise<boolean> {
   const client = requireSupabaseClient();
-  const isAllowed = await checkSupabaseFoundationMembership();
-  if (!isAllowed) {
-    throw new Error(
-      `อีเมล ${user.email ?? '(ไม่ระบุ)'} ยังไม่อยู่ในรายการ allowed_emails ของ barnhem_settings.main (กรุณาล็อกอินด้วย ${MASTER_ADMIN_EMAIL} ก่อน หรือให้ผู้ดูแลเพิ่มอีเมลนี้ในระบบ)`
-    );
+  if (user) {
+    const isAllowed = await checkSupabaseFoundationMembership();
+    if (!isAllowed) {
+      throw new Error(
+        `อีเมล ${user.email ?? '(ไม่ระบุ)'} ยังไม่อยู่ในรายการ allowed_emails ของ barnhem_settings.main (กรุณาล็อกอินด้วย ${MASTER_ADMIN_EMAIL} ก่อน หรือให้ผู้ดูแลเพิ่มอีเมลนี้ในระบบ)`
+      );
+    }
   }
 
   // Check if barnhem_settings.main exists
@@ -1208,7 +1211,7 @@ export async function seedSupabaseIfEmpty(
     return false;
   }
 
-  // Only allow first-run seeding if members table is also empty OR creating missing main settings
+  // Only allow first-run seeding if members table is also empty
   const { data: existingMembers, error: memberCheckErr } = await client
     .from(TABLE_BARNHEM_MEMBERS)
     .select('id')
@@ -1218,10 +1221,17 @@ export async function seedSupabaseIfEmpty(
     throw formatSupabaseError(TABLE_BARNHEM_MEMBERS, 'SELECT', memberCheckErr);
   }
 
+  const hasExistingMembers = Array.isArray(existingMembers) && existingMembers.length > 0;
+  // On unauthenticated kiosk devices, never seed if any cloud members already exist (protect Lovable data)
+  if (!user && hasExistingMembers) {
+    return false;
+  }
+
+  const actorId = user?.id || 'kiosk_pin_device';
   const allowedEmails = buildMergedAllowedEmails(
     localState.settings,
     localState.members,
-    user.email
+    user?.email
   );
 
   // Insert barnhem_settings.main (deliberately not created by the SQL script)
@@ -1229,14 +1239,13 @@ export async function seedSupabaseIfEmpty(
     id: MAIN_SETTINGS_ROW_ID,
     data: { settings: serializeSettingsData(localState.settings) },
     allowed_emails: allowedEmails,
-    created_by: user.id,
-    updated_by: user.id,
+    created_by: actorId,
+    updated_by: actorId,
   });
   if (insMainErr && insMainErr.code !== '23505') {
     throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'INSERT', insMainErr);
   }
 
-  const hasExistingMembers = Array.isArray(existingMembers) && existingMembers.length > 0;
   if (!hasExistingMembers) {
     const emptyState: AppState = {
       ...localState,
@@ -1268,8 +1277,9 @@ export async function seedSupabaseIfEmpty(
 export async function syncStateDiffToCloud(
   prevState: AppState,
   nextState: AppState,
-  user: CloudUser
+  user: CloudUser | null
 ): Promise<void> {
+  const actorId = user?.id || 'kiosk_pin_device';
   const prevMembers = new Map(
     prevState.members.map((m) => [m.id, serializeMemberData(m)])
   );
@@ -1278,30 +1288,30 @@ export async function syncStateDiffToCloud(
   );
 
   await Promise.all([
-    syncJsonTableDiff(TABLE_BARNHEM_MEMBERS, prevMembers, nextMembers, user.id),
+    syncJsonTableDiff(TABLE_BARNHEM_MEMBERS, prevMembers, nextMembers, actorId),
     syncJsonTableDiff(
       TABLE_BARNHEM_REWARDS,
       buildRewardsRowsMap(prevState),
       buildRewardsRowsMap(nextState),
-      user.id
+      actorId
     ),
     syncJsonTableDiff(
       TABLE_BARNHEM_SICK_REPORTS,
       buildSickReportsRowsMap(prevState),
       buildSickReportsRowsMap(nextState),
-      user.id
+      actorId
     ),
     syncJsonTableDiff(
       TABLE_BARNHEM_SNACK_BILLS,
       buildSnackBillsRowsMap(prevState),
       buildSnackBillsRowsMap(nextState),
-      user.id
+      actorId
     ),
     syncJsonTableDiff(
       TABLE_BARNHEM_SUPPLY_REQUESTS,
       buildSupplyRequestsRowsMap(prevState),
       buildSupplyRequestsRowsMap(nextState),
-      user.id
+      actorId
     ),
     syncSettingsTableDiff(prevState, nextState, user),
   ]);
@@ -1355,7 +1365,7 @@ export async function pullFoundationCloudOnce(): Promise<{
 }
 
 export function subscribeFoundationCloud(
-  user: CloudUser,
+  user: CloudUser | null,
   onMembersUpdate: (members: Member[]) => void,
   onRecordsUpdate: (patch: Partial<AppState>) => void,
   onSettingsUpdate: (settings: AppSettings) => void,
@@ -1452,8 +1462,12 @@ export function subscribeFoundationCloud(
     }
   };
 
+  const channelName = user?.id
+    ? `barnhem_realtime_${user.id}`
+    : `barnhem_realtime_shared_kiosk_${Math.random().toString(36).slice(2, 8)}`;
+
   const channel = client
-    .channel(`barnhem_realtime_${user.id}`)
+    .channel(channelName)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: TABLE_BARNHEM_MEMBERS },
@@ -1738,28 +1752,6 @@ export async function testSupabaseConnection(): Promise<{
   }
 
   try {
-    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-    if (sessionErr) {
-      return {
-        ok: false,
-        memberCount: null,
-        signedInEmail: null,
-        detailTh: `ตรวจสอบเซสชันไม่สำเร็จ: ${sessionErr.message}`,
-        detailEn: `Session check failed: ${sessionErr.message}`,
-      };
-    }
-
-    const signedInEmail = sessionData.session?.user?.email ?? null;
-    if (!signedInEmail) {
-      return {
-        ok: false,
-        memberCount: null,
-        signedInEmail: null,
-        detailTh: 'ไคลเอนต์ Supabase พร้อมใช้งานแล้ว แต่ยังไม่ได้เข้าสู่ระบบ Google ค่ะ กรุณากดปุ่ม "เชื่อมต่อ Google (Supabase)" ด้านบนได้เลยค่ะ',
-        detailEn: 'Supabase client is ready, but not signed in with Google yet.',
-      };
-    }
-
     const [settingsRes, membersRes] = await Promise.all([
       supabase.from(TABLE_BARNHEM_SETTINGS).select('id').limit(1),
       supabase.from(TABLE_BARNHEM_MEMBERS).select('id', { count: 'exact', head: true }),
@@ -1769,18 +1761,18 @@ export async function testSupabaseConnection(): Promise<{
       return {
         ok: false,
         memberCount: null,
-        signedInEmail,
-        detailTh: `เชื่อมต่อบัญชี ${signedInEmail} แล้ว แต่ไม่สามารถอ่านตาราง settings (${settingsRes.error.message}) กรุณาตรวจสอบว่าอีเมลนี้อยู่ใน allowed_emails ค่ะ`,
-        detailEn: `Signed in as ${signedInEmail}, but cannot read settings table: ${settingsRes.error.message}`,
+        signedInEmail: null,
+        detailTh: `ไม่สามารถอ่านตาราง settings (${settingsRes.error.message}) กรุณาตรวจสอบว่าได้รันไฟล์ supabase_barnhem_full_setup.sql แล้วค่ะ`,
+        detailEn: `Cannot read settings table: ${settingsRes.error.message}`,
       };
     }
     if (membersRes.error) {
       return {
         ok: false,
         memberCount: null,
-        signedInEmail,
-        detailTh: `เชื่อมต่อบัญชี ${signedInEmail} แล้ว แต่ไม่สามารถอ่านตารางสมาชิก (${membersRes.error.message})`,
-        detailEn: `Signed in as ${signedInEmail}, but cannot read members table: ${membersRes.error.message}`,
+        signedInEmail: null,
+        detailTh: `ไม่สามารถอ่านตารางสมาชิก (${membersRes.error.message}) กรุณาตรวจสอบ RLS Policy ค่ะ`,
+        detailEn: `Cannot read members table: ${membersRes.error.message}`,
       };
     }
 
@@ -1788,9 +1780,9 @@ export async function testSupabaseConnection(): Promise<{
     return {
       ok: true,
       memberCount: count,
-      signedInEmail,
-      detailTh: `เชื่อมต่อฐานข้อมูล Supabase สำเร็จ! (${signedInEmail}) · พบข้อมูลสมาชิกบนคลาวด์ ${count} รายการ`,
-      detailEn: `Connected to Supabase (${signedInEmail}) · ${count} member records synced on cloud.`,
+      signedInEmail: null,
+      detailTh: `เชื่อมต่อฐานข้อมูล Supabase สำเร็จ! (ภายในองค์กร · PIN 4 หลัก · Realtime Active) · พบข้อมูลสมาชิกบนคลาวด์ ${count} รายการ`,
+      detailEn: `Connected to Supabase (Internal 4-Digit PIN · Realtime Active) · ${count} member records synced on cloud.`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1932,6 +1924,14 @@ export function subscribeBarnhemAuditLogs(
         .limit(limit);
       if (cancelled) return;
       if (error) {
+        if (
+          error.code === 'PGRST205' ||
+          error.message?.includes('Could not find the table') ||
+          error.message?.includes('does not exist')
+        ) {
+          onUpdate([]);
+          return;
+        }
         onError?.(formatSupabaseError(TABLE_BARNHEM_AUDIT_LOGS, 'SELECT', error));
         return;
       }

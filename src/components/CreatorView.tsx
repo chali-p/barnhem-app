@@ -3,8 +3,6 @@ import {
   CloudUser,
   getSupabaseConfigError,
   isSupabaseConfigured,
-  signInWithGoogleCloud,
-  signOutCloud,
   SUPABASE_URL,
 } from '../supabase';
 import {
@@ -54,8 +52,6 @@ import { KidAwayScheduleManager } from './KidAwayScheduleManager';
 import { KidBirthdayManagerCard } from './KidBirthdayManagerCard';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
 import {
-  isMasterAdminEmail,
-  MASTER_ADMIN_EMAIL,
   subscribeNanny2027Realtime,
   testSupabaseConnection,
 } from '../services/supabaseSync';
@@ -210,14 +206,11 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   const [webhookInput, setWebhookInput] = useState(state.settings.syncWebhookUrl);
   const [returnDriveInput, setReturnDriveInput] = useState(state.settings.returnHomeDriveUrl);
   const [showAppsScriptHelper, setShowAppsScriptHelper] = useState(false);
-  const [supabaseConnectBusy, setSupabaseConnectBusy] = useState(false);
   const [supabaseTesting, setSupabaseTesting] = useState(false);
   const [supabaseTestResult, setSupabaseTestResult] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
-  const [newSupabaseEmail, setNewSupabaseEmail] = useState('');
-  const [showSupabaseAllowlist, setShowSupabaseAllowlist] = useState(false);
 
   useEffect(() => {
     setWebhookInput(state.settings.syncWebhookUrl);
@@ -2486,24 +2479,6 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         />
       </div>
 
-      {/* 2C. Platform Sign-Up & Organization Approval Console (Temporarily Disabled) */}
-      {!isExternalTenant && cloudUser?.email === MASTER_ADMIN_EMAIL && (
-        <section className="no-print rounded-[28px] border border-[#E5DAD0] bg-[#FAF6F1] p-5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base sm:text-lg font-bold text-[#5E4E45]">
-                🔒 {lang === 'th' ? 'ปิดการใช้งาน "เปิดสิทธิ์มูลนิธิอื่น" ชั่วคราว' : 'External Organization Approvals Disabled'}
-              </h3>
-              <p className="text-xs text-[#7B695F] mt-0.5">
-                {lang === 'th'
-                  ? 'ระบบเปิดรับและอนุมัติสิทธิ์มูลนิธิ/องค์กรอื่นถูกปิดการใช้งานชั่วคราวตามการตั้งค่าปัจจุบันค่ะ'
-                  : 'External foundation onboarding & approvals are currently disabled.'}
-              </p>
-            </div>
-          </div>
-        </section>
-      )}
-
       {/* 3. Master Members & PIN Table */}
       <section className="no-print rounded-[28px] border-2 border-[#DCEEF8] bg-[#FFFDF9] p-5 pastel-shadow">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2769,19 +2744,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
               const supabaseReady = isSupabaseConfigured();
               const configErr = getSupabaseConfigError(lang);
               const useOwnStorage = Boolean(state.settings.useOwnStorageOnly);
-              const allowedSupabaseEmails = Array.from(
-                new Set([
-                  MASTER_ADMIN_EMAIL.toLowerCase(),
-                  ...(state.settings.allowedEmails ?? [])
-                    .map((e) => e.trim().toLowerCase())
-                    .filter(Boolean),
-                ])
-              );
-              const isEmailAuthorized = Boolean(
-                cloudUser &&
-                  (isMasterAdminEmail(cloudUser.email) ||
-                    allowedSupabaseEmails.includes((cloudUser.email ?? '').trim().toLowerCase()))
-              );
+              const isRealtimeActive = supabaseReady && !useOwnStorage;
               const lastSyncTimeLabel = state.lastSyncedAt
                 ? new Date(state.lastSyncedAt).toLocaleTimeString(
                     lang === 'th' ? 'th-TH' : 'en-US',
@@ -2803,32 +2766,20 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                               ? 'border-[#EE9CAF] bg-[#FFE8ED] text-[#8B1D36]'
                               : useOwnStorage
                               ? 'border-[#E7CD66] bg-[#FFF8D6] text-[#6E5108]'
-                              : cloudUser && isEmailAuthorized
-                              ? 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
-                              : cloudUser && !isEmailAuthorized
-                              ? 'border-[#EE9CAF] bg-[#FFE8ED] text-[#8B1D36]'
-                              : 'border-[#E7CD66] bg-[#FFF8D6] text-[#6E5108]'
+                              : 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
                           }`}
                         >
                           {!supabaseReady
                             ? lang === 'th'
                               ? '⚠️ รอตั้งค่า Secret'
-                              : 'Secret Missing'
+                              : 'Key Missing'
                             : useOwnStorage
                             ? lang === 'th'
                               ? '💾 ปิดซิงค์คลาวด์ชั่วคราว'
                               : 'Local Mode'
-                            : cloudUser && isEmailAuthorized
-                            ? lang === 'th'
-                              ? '🟢 เชื่อมต่อ Supabase แล้ว'
-                              : 'Connected'
-                            : cloudUser && !isEmailAuthorized
-                            ? lang === 'th'
-                              ? '🔒 อีเมลยังไม่มีสิทธิ์'
-                              : 'Email Not Allowed'
                             : lang === 'th'
-                            ? '🟡 ยังไม่ได้เชื่อมต่อ'
-                            : 'Not Connected'}
+                            ? '🟢 ซิงค์เรียลไทม์เปิดอยู่ (PIN 4 หลัก)'
+                            : '🟢 Realtime Active (4-Digit PIN)'}
                         </span>
                       </div>
 
@@ -2836,126 +2787,68 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                         <div className="break-all">
                           <span className="font-bold">Project URL:</span> {SUPABASE_URL}
                         </div>
-                        {cloudUser ? (
-                          <div>
-                            <span className="font-bold">
-                              {lang === 'th' ? 'บัญชีที่เชื่อมต่อ:' : 'Connected Account:'}
-                            </span>{' '}
-                            {cloudUser.email || cloudUser.id}
-                            {lastSyncTimeLabel && (
-                              <span className="ml-2 text-[#4E748D] tabular-nums">
-                                · {lang === 'th' ? `ซิงค์ล่าสุด ${lastSyncTimeLabel}` : `Synced ${lastSyncTimeLabel}`}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <div>
-                            {lang === 'th'
-                              ? `กดปุ่ม "เชื่อมต่อ Google (Supabase)" เพื่อซิงค์ข้อมูลโปรไฟล์น้อง ดาว และวันเกิดแบบเรียลไทม์ (แนะนำบัญชี ${MASTER_ADMIN_EMAIL})`
-                              : `Click "Connect Google (Supabase)" to enable real-time sync (recommended: ${MASTER_ADMIN_EMAIL}).`}
-                          </div>
-                        )}
+                        <div>
+                          <span className="font-bold">
+                            {lang === 'th' ? 'โหมดการใช้งาน:' : 'Access Mode:'}
+                          </span>{' '}
+                          {lang === 'th'
+                            ? 'ใช้งานภายในองค์กรด้วยรหัส PIN 4 หลัก (ไม่ต้องใช้อีเมล)'
+                            : 'Internal Organization · 4-Digit PIN (No Email Required)'}
+                          {lastSyncTimeLabel && (
+                            <span className="ml-2 text-[#4E748D] tabular-nums">
+                              · {lang === 'th' ? `ซิงค์ล่าสุด ${lastSyncTimeLabel}` : `Synced ${lastSyncTimeLabel}`}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {!cloudUser ? (
+                      {isRealtimeActive && onPullFromCloud && (
                         <button
                           type="button"
-                          disabled={supabaseConnectBusy || !supabaseReady}
-                          onClick={async () => {
-                            setSupabaseConnectBusy(true);
-                            try {
-                              await signInWithGoogleCloud();
-                            } catch (err) {
-                              onShowAlert({
-                                icon: '⚠️',
-                                title:
-                                  lang === 'th'
-                                    ? 'เชื่อมต่อ Supabase ไม่สำเร็จ'
-                                    : 'Supabase Sign-In Failed',
-                                message: err instanceof Error ? err.message : String(err),
-                                tone: 'pink',
-                              });
-                            } finally {
-                              setSupabaseConnectBusy(false);
-                            }
-                          }}
-                          className="min-h-[42px] rounded-xl bg-[#1E445C] hover:bg-[#153346] text-white px-4 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                          disabled={cloudSyncing}
+                          onClick={() => void onPullFromCloud()}
+                          className="min-h-[40px] rounded-xl bg-white hover:bg-[#E6F4FC] border border-[#96CBE9] px-3 py-1.5 text-xs font-extrabold text-[#1E445C] cursor-pointer disabled:opacity-60"
                         >
-                          {supabaseConnectBusy
-                            ? lang === 'th'
-                              ? 'กำลังเชื่อมต่อ...'
-                              : 'Connecting...'
-                            : lang === 'th'
-                            ? '☁️ เชื่อมต่อ Google (Supabase)'
-                            : '☁️ Connect Google (Supabase)'}
+                          ⬇️ {lang === 'th' ? 'ดึงข้อมูลจาก Supabase' : 'Pull from Supabase'}
                         </button>
-                      ) : (
-                        <>
-                          {!useOwnStorage && isEmailAuthorized && onPullFromCloud && (
-                            <button
-                              type="button"
-                              disabled={cloudSyncing}
-                              onClick={() => void onPullFromCloud()}
-                              className="min-h-[40px] rounded-xl bg-white hover:bg-[#E6F4FC] border border-[#96CBE9] px-3 py-1.5 text-xs font-extrabold text-[#1E445C] cursor-pointer disabled:opacity-60"
-                            >
-                              ⬇️ {lang === 'th' ? 'ดึงข้อมูลจาก Supabase' : 'Pull from Supabase'}
-                            </button>
-                          )}
-                          {!useOwnStorage && isEmailAuthorized && !readOnly && (
-                            <button
-                              type="button"
-                              disabled={cloudSyncing}
-                              onClick={() => void onForceSeedCloud()}
-                              className="min-h-[40px] rounded-xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-3 py-1.5 text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                            >
-                              ⬆️ {lang === 'th' ? 'บันทึกข้อมูลขึ้น Supabase' : 'Push to Supabase'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={supabaseTesting}
-                            onClick={async () => {
-                              setSupabaseTesting(true);
-                              try {
-                                const res = await testSupabaseConnection();
-                                setSupabaseTestResult({
-                                  ok: res.ok,
-                                  message: lang === 'th' ? res.detailTh : res.detailEn,
-                                });
-                              } finally {
-                                setSupabaseTesting(false);
-                              }
-                            }}
-                            className="min-h-[40px] rounded-xl bg-[#FFF5BA] hover:bg-[#FCEB8E] border border-[#E7CD66] px-3 py-1.5 text-xs font-extrabold text-[#3D322C] cursor-pointer disabled:opacity-60"
-                          >
-                            {supabaseTesting
-                              ? lang === 'th'
-                                ? 'กำลังทดสอบ...'
-                                : 'Testing...'
-                              : lang === 'th'
-                              ? '🧪 ทดสอบการเชื่อมต่อ'
-                              : '🧪 Test Connection'}
-                          </button>
-                          {!readOnly && isEmailAuthorized && (
-                            <button
-                              type="button"
-                              onClick={() => setShowSupabaseAllowlist((v) => !v)}
-                              className="min-h-[40px] rounded-xl bg-[#EAE4F2] hover:bg-[#DCD2EB] border border-[#CDBEE5] px-3 py-1.5 text-xs font-extrabold text-[#4B3573] cursor-pointer"
-                            >
-                              📧 {lang === 'th' ? `สิทธิ์อีเมล (${allowedSupabaseEmails.length})` : `Emails (${allowedSupabaseEmails.length})`}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void signOutCloud()}
-                            className="min-h-[40px] rounded-xl bg-[#FADADD] hover:bg-[#F3B7C0] px-3 py-1.5 text-xs font-extrabold text-[#7B2E3B] cursor-pointer"
-                          >
-                            {lang === 'th' ? 'ออกจากระบบ Supabase' : 'Disconnect'}
-                          </button>
-                        </>
                       )}
+                      {isRealtimeActive && !readOnly && (
+                        <button
+                          type="button"
+                          disabled={cloudSyncing}
+                          onClick={() => void onForceSeedCloud()}
+                          className="min-h-[40px] rounded-xl bg-[#114A42] hover:bg-[#0D3A34] text-white px-3 py-1.5 text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                        >
+                          ⬆️ {lang === 'th' ? 'บันทึกข้อมูลขึ้น Supabase' : 'Push to Supabase'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={supabaseTesting || !supabaseReady}
+                        onClick={async () => {
+                          setSupabaseTesting(true);
+                          try {
+                            const res = await testSupabaseConnection();
+                            setSupabaseTestResult({
+                              ok: res.ok,
+                              message: lang === 'th' ? res.detailTh : res.detailEn,
+                            });
+                          } finally {
+                            setSupabaseTesting(false);
+                          }
+                        }}
+                        className="min-h-[40px] rounded-xl bg-[#FFF5BA] hover:bg-[#FCEB8E] border border-[#E7CD66] px-3 py-1.5 text-xs font-extrabold text-[#3D322C] cursor-pointer disabled:opacity-60"
+                      >
+                        {supabaseTesting
+                          ? lang === 'th'
+                            ? 'กำลังทดสอบ...'
+                            : 'Testing...'
+                          : lang === 'th'
+                          ? '🧪 ทดสอบการเชื่อมต่อ'
+                          : '🧪 Test Connection'}
+                      </button>
                     </div>
                   </div>
 
@@ -2974,93 +2867,6 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                       >
                         🔄 {lang === 'th' ? 'เปิดใช้งานซิงค์ Supabase' : 'Enable Supabase Sync'}
                       </button>
-                    </div>
-                  )}
-
-                  {showSupabaseAllowlist && isEmailAuthorized && !readOnly && (
-                    <div className="rounded-xl border border-[#DFD3F2] bg-white p-3 space-y-2">
-                      <div className="text-xs font-bold text-[#4B3573]">
-                        📧{' '}
-                        {lang === 'th'
-                          ? 'รายชื่ออีเมล Google ที่อนุญาตให้เข้าถึงฐานข้อมูล Supabase (allowed_emails)'
-                          : 'Allowed Google Emails for Supabase (allowed_emails)'}
-                      </div>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const clean = newSupabaseEmail.trim().toLowerCase();
-                          if (!clean || !clean.includes('@')) {
-                            onShowAlert({
-                              icon: '⚠️',
-                              title: lang === 'th' ? 'รูปแบบอีเมลไม่ถูกต้อง' : 'Invalid Email',
-                              message:
-                                lang === 'th'
-                                  ? 'กรุณากรอกอีเมล Google ให้ถูกต้อง เช่น staff@gmail.com ค่ะ'
-                                  : 'Please enter a valid Google email.',
-                              tone: 'pink',
-                            });
-                            return;
-                          }
-                          if (!allowedSupabaseEmails.includes(clean)) {
-                            onUpdateSettings({
-                              allowedEmails: [...allowedSupabaseEmails, clean],
-                            });
-                          }
-                          setNewSupabaseEmail('');
-                        }}
-                        className="flex flex-wrap gap-2"
-                      >
-                        <input
-                          type="email"
-                          value={newSupabaseEmail}
-                          onChange={(e) => setNewSupabaseEmail(e.target.value)}
-                          placeholder={
-                            lang === 'th'
-                              ? 'เพิ่มอีเมล Google เช่น staff@gmail.com'
-                              : 'Add Google email...'
-                          }
-                          className="flex-1 min-w-[200px] rounded-xl border border-[#D4C5EA] bg-white px-3 py-1.5 text-xs text-[#3D322C]"
-                        />
-                        <button
-                          type="submit"
-                          className="min-h-[36px] rounded-xl bg-[#4B3573] hover:bg-[#3A285B] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
-                        >
-                          ➕ {lang === 'th' ? 'เพิ่มสิทธิ์อีเมล' : 'Add Email'}
-                        </button>
-                      </form>
-                      <div className="flex flex-wrap gap-1.5">
-                        {allowedSupabaseEmails.map((email) => {
-                          const isOwner = email === MASTER_ADMIN_EMAIL.toLowerCase();
-                          return (
-                            <div
-                              key={email}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD3F2] bg-[#FAF7FE] px-2.5 py-1 text-[11px] font-semibold text-[#3D322C]"
-                            >
-                              <span>{email}</span>
-                              {isOwner ? (
-                                <span className="text-[10px] text-[#6E5C52]">
-                                  ({lang === 'th' ? 'บัญชีหลัก' : 'Owner'})
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateSettings({
-                                      allowedEmails: allowedSupabaseEmails.filter(
-                                        (item) => item !== email
-                                      ),
-                                    })
-                                  }
-                                  aria-label={`Remove ${email}`}
-                                  className="text-[#B91C1C] hover:text-[#7F1D1D] font-bold cursor-pointer px-1"
-                                >
-                                  ✕
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
                     </div>
                   )}
 

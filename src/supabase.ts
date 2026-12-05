@@ -11,11 +11,13 @@ const runtimeViteEnv = (
 
 const cleanEnvVal = (val: unknown): string => {
   if (typeof val !== 'string') return '';
-  const trimmed = val.trim();
+  const trimmed = val.trim().replace(/^["']|["']$/g, '').trim();
   if (
     !trimmed ||
     trimmed === 'MY_EXTERNAL_SUPABASE_ANON_KEY' ||
     trimmed === 'EXTERNAL_SUPABASE_ANON_KEY' ||
+    trimmed === 'YOUR_SUPABASE_ANON_KEY' ||
+    trimmed === 'MY_BARNHEM_STORAGE_BUCKET' ||
     trimmed.startsWith('MISSING_SECRET')
   ) {
     return '';
@@ -23,24 +25,31 @@ const cleanEnvVal = (val: unknown): string => {
   return trimmed;
 };
 
+const viteRuntimeUrl = cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_URL);
+const viteRuntimeKey = cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_ANON_KEY);
+const definedUrl = cleanEnvVal(typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : '');
+const definedKey = cleanEnvVal(typeof __SUPABASE_ANON_KEY__ === 'string' ? __SUPABASE_ANON_KEY__ : '');
+const definedBucket = cleanEnvVal(
+  typeof __SUPABASE_STORAGE_BUCKET__ === 'string' ? __SUPABASE_STORAGE_BUCKET__ : ''
+);
+
 export const SUPABASE_URL: string =
-  cleanEnvVal(typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : '') ||
-  cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_URL) ||
-  'https://hewwmqbmdmfvflajchce.supabase.co';
+  (viteRuntimeUrl && viteRuntimeKey ? viteRuntimeUrl : '') ||
+  definedUrl ||
+  viteRuntimeUrl ||
+  'https://wtlrernwqtggihdysgkp.supabase.co';
 
 export const EXTERNAL_SUPABASE_ANON_KEY: string =
-  cleanEnvVal(typeof __SUPABASE_ANON_KEY__ === 'string' ? __SUPABASE_ANON_KEY__ : '') ||
+  (viteRuntimeUrl && viteRuntimeKey ? viteRuntimeKey : '') ||
+  definedKey ||
   cleanEnvVal(runtimeViteEnv?.VITE_EXTERNAL_SUPABASE_ANON_KEY) ||
-  cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_ANON_KEY) ||
+  viteRuntimeKey ||
   '';
 
 export const SUPABASE_STORAGE_BUCKET: string =
-  (typeof __SUPABASE_STORAGE_BUCKET__ === 'string' &&
-    __SUPABASE_STORAGE_BUCKET__.trim() &&
-    __SUPABASE_STORAGE_BUCKET__.trim() !== 'MY_BARNHEM_STORAGE_BUCKET' &&
-    !__SUPABASE_STORAGE_BUCKET__.trim().startsWith('MISSING_SECRET') &&
-    __SUPABASE_STORAGE_BUCKET__.trim()) ||
-  'project_new_media';
+  cleanEnvVal(runtimeViteEnv?.VITE_SUPABASE_STORAGE_BUCKET) ||
+  definedBucket ||
+  'barnhem-uploads';
 
 export interface CloudUser {
   id: string;
@@ -109,10 +118,9 @@ export function formatSupabaseError(err: unknown): string {
 export const supabase: SupabaseClient | null = isSupabaseConfigured()
   ? createClient(SUPABASE_URL, EXTERNAL_SUPABASE_ANON_KEY, {
       auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        flowType: 'pkce',
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
       },
     })
   : null;

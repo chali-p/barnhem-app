@@ -9,7 +9,7 @@ import {
   NannyStaffMember,
 } from '../types/nanny2027';
 import { Language, ModalAlertPayload } from '../types/barnhem';
-import { CloudUser, isSupabaseConfigured, signInWithGoogleCloud } from '../supabase';
+import { CloudUser, isSupabaseConfigured } from '../supabase';
 import {
   countWorkingDaysExcludingOff,
   DAY_NAMES_SHORT_EN,
@@ -1715,26 +1715,15 @@ export const Nanny2027AdminView: React.FC<Nanny2027AdminViewProps> = ({
             </h3>
             <div className="rounded-2xl border border-[#DCEEF8] bg-[#F5FAFF] p-3.5 text-xs space-y-2">
               <div className="font-bold text-[#1D4D73]">
-                {cloudUser
-                  ? `${lang === 'th' ? 'เชื่อมต่อบัญชี:' : 'Connected:'} ${cloudUser.email ?? cloudUser.uid}`
-                  : isSupabaseConfigured()
+                {isSupabaseConfigured()
                   ? lang === 'th'
-                    ? 'Supabase พร้อมใช้งาน (ล็อกอิน Google เพื่อซิงค์ข้ามอุปกรณ์)'
-                    : 'Supabase configured (sign in with Google to sync)'
+                    ? '🟢 Supabase Realtime พร้อมใช้งาน (ภายในองค์กร · PIN 4 หลัก)'
+                    : '🟢 Supabase Realtime Active (Internal · 4-Digit PIN)'
                   : lang === 'th'
                   ? 'ยังไม่ได้กำหนดค่า Supabase ในระบบ'
                   : 'Supabase is not configured'}
               </div>
               <div className="flex flex-wrap gap-2">
-                {!cloudUser && isSupabaseConfigured() && (
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGoogleCloud()}
-                    className="min-h-[36px] rounded-xl bg-[#1D4D73] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
-                  >
-                    {lang === 'th' ? 'เชื่อมต่อ Google / Supabase' : 'Sign In with Google'}
-                  </button>
-                )}
                 <button
                   type="button"
                   disabled={cloudSyncing}
