@@ -53,7 +53,8 @@ import { getDateKey } from '../utils/timeRules';
 import { formatStarCount, grantManualMentorBonusToKid } from '../utils/teamStars';
 import { BarnhemNanny2027View } from './BarnhemNanny2027View';
 import { CareCommunityPanel } from './CareCommunityPanel';
-import { PinPadModal, QrScannerModal } from './CenteredAlertModal';
+import { RealtimeSyncStatus } from '../services/supabaseSync';
+import { QrScannerModal, PinPadModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { GoldenPiggySvg, PinkPiggySvg } from './PiggyBankSvg';
 import { KidAwayScheduleManager } from './KidAwayScheduleManager';
@@ -67,7 +68,10 @@ interface StaffViewProps {
   state: AppState;
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
+  cloudSyncError?: string | null;
+  realtimeStatus?: RealtimeSyncStatus;
   onForceSeedCloud: () => Promise<void>;
+  onPullFromCloud?: () => Promise<void>;
   members: Member[];
   sickReports: SickReport[];
   snackBills: SnackBill[];
@@ -144,7 +148,10 @@ export const StaffView: React.FC<StaffViewProps> = ({
   state,
   cloudUser,
   cloudSyncing,
+  cloudSyncError = null,
+  realtimeStatus = 'idle',
   onForceSeedCloud,
+  onPullFromCloud,
   members,
   sickReports,
   snackBills,
@@ -627,10 +634,13 @@ export const StaffView: React.FC<StaffViewProps> = ({
       <CloudSyncBanner
         cloudUser={cloudUser}
         cloudSyncing={cloudSyncing}
+        cloudSyncError={cloudSyncError}
+        realtimeStatus={realtimeStatus}
         state={state}
         now={now}
         lang={lang}
         onForceSeedCloud={onForceSeedCloud}
+        onPullFromCloud={onPullFromCloud}
         onShowAlert={onShowAlert}
       />
 

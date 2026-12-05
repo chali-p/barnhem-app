@@ -4,6 +4,7 @@ import {
   getSupabaseConfigError,
   isSupabaseConfigured,
 } from '../supabase';
+import { RealtimeSyncStatus } from '../services/supabaseSync';
 import { AppState, Language, ModalAlertPayload } from '../types/barnhem';
 import { buildExecutiveLineDigest } from '../utils/houseChores';
 
@@ -11,6 +12,7 @@ interface CloudSyncBannerProps {
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   cloudSyncError?: string | null;
+  realtimeStatus?: RealtimeSyncStatus;
   state: AppState;
   now: Date;
   lang: Language;
@@ -24,6 +26,7 @@ interface CloudSyncBannerProps {
 export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
   cloudSyncing,
   cloudSyncError = null,
+  realtimeStatus = 'idle',
   state,
   now,
   lang,
@@ -118,9 +121,17 @@ export const CloudSyncBanner: React.FC<CloudSyncBannerProps> = ({
                   ? 'โหมดเก็บข้อมูลเฉพาะในเครื่องชั่วคราว'
                   : 'Local Storage Mode'
                 : isRealtimeActive
-                ? lang === 'th'
-                  ? 'เชื่อมต่อฐานข้อมูล Supabase เรียลไทม์แล้ว (ภายในองค์กร · PIN 4 หลัก)'
-                  : 'Supabase Live Database Active (Internal · 4-Digit PIN)'
+                ? realtimeStatus === 'subscribed'
+                  ? lang === 'th'
+                    ? 'เชื่อมต่อฐานข้อมูล Supabase เรียลไทม์แล้ว (ภายในองค์กร · PIN 4 หลัก)'
+                    : 'Supabase Live Database Connected (Internal · 4-Digit PIN)'
+                  : realtimeStatus === 'error'
+                  ? lang === 'th'
+                    ? 'การเชื่อมต่อ Realtime Supabase ขัดข้อง'
+                    : 'Supabase Realtime Connection Error'
+                  : lang === 'th'
+                  ? 'กำลังเชื่อมต่อซิงค์เรียลไทม์ Supabase...'
+                  : 'Connecting Supabase Realtime...'
                 : lang === 'th'
                 ? 'ยังไม่ได้ตั้งค่าคีย์เชื่อมต่อ Supabase'
                 : 'Supabase Key Not Configured'}

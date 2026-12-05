@@ -34,6 +34,15 @@ import {
 } from '../utils/loginCommandsPreset';
 
 export const DEFAULT_ORG_ID = 'barnhem_main';
+// Valid UUID matching existing Lovable records for internal 4-digit PIN devices
+export const INTERNAL_PIN_ACTOR_UUID = '00000000-0000-4000-8000-0000000000b1';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type RealtimeSyncStatus = 'idle' | 'connecting' | 'subscribed' | 'error';
+
+function resolveActorUuid(user?: CloudUser | null): string {
+  return user?.id && UUID_RE.test(user.id) ? user.id : INTERNAL_PIN_ACTOR_UUID;
+}
 
 export const TABLE_BARNHEM_MEMBERS = 'barnhem_members';
 export const TABLE_BARNHEM_REWARDS = 'barnhem_rewards';
@@ -689,15 +698,18 @@ export async function upsertSupplyRequestToSupabase(
 ): Promise<void> {
   const client = requireSupabaseClient();
   const payload = stripUndefined(req as unknown as Record<string, unknown>);
+  const actorUuid =
+    userId && UUID_RE.test(userId) ? userId : INTERNAL_PIN_ACTOR_UUID;
   const rowPayload: {
     id: string;
     data: Record<string, unknown>;
-    created_by?: string;
-    updated_by?: string;
+    created_by: string;
+    updated_by: string;
   } = {
     id: req.id,
     data: payload,
-    ...(userId ? { created_by: userId, updated_by: userId } : {}),
+    created_by: actorUuid,
+    updated_by: actorUuid,
   };
 
   const { error: insertErr } = await client
@@ -707,9 +719,9 @@ export async function upsertSupplyRequestToSupabase(
   if (!insertErr) return;
 
   if (insertErr.code === '23505') {
-    const updatePayload: { data: Record<string, unknown>; updated_by?: string } = {
+    const updatePayload: { data: Record<string, unknown>; updated_by: string } = {
       data: payload,
-      ...(userId ? { updated_by: userId } : {}),
+      updated_by: actorUuid,
     };
     const { error: updateErr } = await client
       .from(TABLE_BARNHEM_SUPPLY_REQUESTS)
@@ -991,7 +1003,7 @@ async function syncSettingsTableDiff(
   user: CloudUser | null
 ): Promise<void> {
   const client = requireSupabaseClient();
-  const actorId = user?.id || 'kiosk_pin_device';
+  const actorId = resolveActorUuid(user);
   const prevRecs = buildSettingsRecordsMap(prevState);
   const nextRecs = buildSettingsRecordsMap(nextState);
 
@@ -1141,7 +1153,7 @@ export async function seedSupabaseIfEmpty(
     return false;
   }
 
-  const actorId = user?.id || 'kiosk_pin_device';
+  const actorId = resolveActorUuid(user);
 
   // Insert barnhem_settings.main
   const { error: insMainErr } = await client.from(TABLE_BARNHEM_SETTINGS).insert({
@@ -1187,7 +1199,7 @@ export async function syncStateDiffToCloud(
   nextState: AppState,
   user: CloudUser | null
 ): Promise<void> {
-  const actorId = user?.id || 'kiosk_pin_device';
+  const actorId = resolveActorUuid(user);
   const prevMembers = new Map(
     prevState.members.map((m) => [m.id, serializeMemberData(m)])
   );
@@ -1277,15 +1289,19 @@ export function subscribeFoundationCloud(
   onMembersUpdate: (members: Member[]) => void,
   onRecordsUpdate: (patch: Partial<AppState>) => void,
   onSettingsUpdate: (settings: AppSettings) => void,
-  onSyncError?: (err: unknown) => void
+  onSyncError?: (err: unknown) => void,
+  onRealtimeStatusChange?: (status: RealtimeSyncStatus) => void
 ): () => void {
   if (!supabase) {
+    onRealtimeStatusChange?.('error');
     onSyncError?.(new Error(getSupabaseConfigError('th') || 'Supabase is not configured.'));
     return () => {};
   }
 
   const client = supabase;
   let cancelled = false;
+  let hasSubscribedOnce = false;
+  onRealtimeStatusChange?.('connecting');
 
   const membersMap = new Map<string, BarnhemMemberRow>();
   const rewardsMap = new Map<string, BarnhemRewardRow>();
@@ -1445,10 +1461,17 @@ export function subscribeFoundationCloud(
     )
     .subscribe((status, err) => {
       if (cancelled) return;
-      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      if (status === 'SUBSCRIBED') {
+        onRealtimeStatusChange?.('subscribed');
+        if (hasSubscribedOnce) {
+          void loadInitial();
+        }
+        hasSubscribedOnce = true;
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         const message =
           err?.message || `Realtime subscription status: ${status}`;
         console.error('Supabase realtime error:', message);
+        onRealtimeStatusChange?.('error');
         onSyncError?.(new Error(message));
       }
     });
@@ -1552,11 +1575,12 @@ export async function saveNanny2027ToSupabase(
     recordType: 'nanny_2027_state',
     payload: stripUndefined(statePayload),
   };
+  const actorUuid = resolveActorUuid(user);
   const { data: updatedRows, error: updateErr } = await client
     .from(TABLE_BARNHEM_SETTINGS)
     .update({
       data: wrapped,
-      ...(user?.id ? { updated_by: user.id } : {}),
+      updated_by: actorUuid,
     })
     .eq('id', NANNY_2027_ROW_ID)
     .select('id');
@@ -1567,7 +1591,8 @@ export async function saveNanny2027ToSupabase(
     const { error: insertErr } = await client.from(TABLE_BARNHEM_SETTINGS).insert({
       id: NANNY_2027_ROW_ID,
       data: wrapped,
-      ...(user?.id ? { created_by: user.id, updated_by: user.id } : {}),
+      created_by: actorUuid,
+      updated_by: actorUuid,
     });
     if (insertErr) {
       throw formatSupabaseError(TABLE_BARNHEM_SETTINGS, 'INSERT', insertErr);

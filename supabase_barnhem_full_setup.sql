@@ -4,7 +4,7 @@
 --   1) ใช้ CREATE TABLE IF NOT EXISTS + ADD COLUMN IF NOT EXISTS ทุกตาราง
 --      (ไม่ลบ/ไม่ทับข้อมูลเดิมที่เชื่อมต่อกับ Lovable อยู่)
 --   2) ตารางบันทึกประวัติการเปลี่ยนแปลงอัตโนมัติแบบเรียลไทม์ (barnhem_audit_logs)
---   3) ตั้งค่า RLS (Row Level Security) & Policy ให้โหมด PIN 4 หลักภายในองค์กร อ่าน-เขียน-อัปเดตได้ปกติไม่ติดสิทธิ์
+--   3) ตั้งค่า RLS (Row Level Security) & Policy ให้โหมด PIN 4 หลักภายในองค์กร อ่าน-เขียน-อัปเดตได้ปกติไม่ติดสิทธิ์ (รองรับทั้ง UUID และ TEXT สำหรับ created_by/updated_by)
 --   4) เปิดใช้งาน Supabase Realtime (ALTER PUBLICATION supabase_realtime ADD TABLE ...) ครบทุกตาราง
 --   5) ตั้งค่า Storage Bucket 'barnhem-uploads' และ 'project_new_media' สำหรับอัปโหลดรูปภาพ
 --
@@ -181,20 +181,20 @@ DECLARE
 BEGIN
   v_actor_uid := COALESCE(
     NULLIF(auth.uid()::text, ''),
-    CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN NEW.updated_by ELSE OLD.updated_by END,
-    CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN NEW.created_by ELSE OLD.created_by END
+    NULLIF((CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN NEW.updated_by ELSE OLD.updated_by END)::text, ''),
+    NULLIF((CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN NEW.created_by ELSE OLD.created_by END)::text, '')
   );
   v_actor_email := NULLIF(LOWER(COALESCE(auth.jwt() ->> 'email', '')), '');
 
   IF TG_OP = 'INSERT' THEN
-    v_record_id := NEW.id;
+    v_record_id := NEW.id::text;
     v_new_data := NEW.data;
-    v_record_type := COALESCE(NEW.data ->> 'recordType', TG_TABLE_NAME);
+    v_record_type := COALESCE(NEW.data ->> 'recordType', TG_TABLE_NAME::text);
   ELSIF TG_OP = 'UPDATE' THEN
-    v_record_id := NEW.id;
+    v_record_id := NEW.id::text;
     v_old_data := OLD.data;
     v_new_data := NEW.data;
-    v_record_type := COALESCE(NEW.data ->> 'recordType', OLD.data ->> 'recordType', TG_TABLE_NAME);
+    v_record_type := COALESCE(NEW.data ->> 'recordType', OLD.data ->> 'recordType', TG_TABLE_NAME::text);
 
     IF OLD.data IS DISTINCT FROM NEW.data THEN
       FOR v_key IN
@@ -210,14 +210,10 @@ BEGIN
         END IF;
       END LOOP;
     END IF;
-
-    IF TG_TABLE_NAME = 'barnhem_settings' AND (OLD.allowed_emails IS DISTINCT FROM NEW.allowed_emails) THEN
-      v_changed_fields := array_append(v_changed_fields, 'allowed_emails');
-    END IF;
   ELSIF TG_OP = 'DELETE' THEN
-    v_record_id := OLD.id;
+    v_record_id := OLD.id::text;
     v_old_data := OLD.data;
-    v_record_type := COALESCE(OLD.data ->> 'recordType', TG_TABLE_NAME);
+    v_record_type := COALESCE(OLD.data ->> 'recordType', TG_TABLE_NAME::text);
   END IF;
 
   INSERT INTO public.barnhem_audit_logs (
@@ -233,12 +229,19 @@ BEGIN
     changed_at
   )
   VALUES (
-    TG_TABLE_NAME,
+    TG_TABLE_NAME::text,
     v_record_id,
-    TG_OP,
+    TG_OP::text,
     v_record_type,
     v_actor_uid,
-    COALESCE(v_actor_email, v_actor_uid, 'pin_4digit_internal'),
+    COALESCE(
+      v_actor_email,
+      CASE
+        WHEN v_actor_uid IS NULL OR v_actor_uid = '00000000-0000-4000-8000-0000000000b1' THEN 'pin_4digit_internal'
+        ELSE v_actor_uid
+      END,
+      'pin_4digit_internal'
+    ),
     v_old_data,
     v_new_data,
     v_changed_fields,

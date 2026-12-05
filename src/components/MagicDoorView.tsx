@@ -5,7 +5,7 @@ import {
   getStaffScheduleForDate,
 } from '../data/staffSchedule';
 import { CloudUser, isSupabaseConfigured } from '../supabase';
-import { subscribeNanny2027Realtime } from '../services/supabaseSync';
+import { RealtimeSyncStatus, subscribeNanny2027Realtime } from '../services/supabaseSync';
 import {
   Announcement,
   AppState,
@@ -143,6 +143,7 @@ interface MagicDoorViewProps {
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   cloudSyncError?: string | null;
+  realtimeStatus?: RealtimeSyncStatus;
   onForceSeedCloud: () => Promise<void>;
   onPullFromCloud?: () => Promise<void>;
   onSelectKid: (kidId: string) => void;
@@ -218,6 +219,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
   cloudUser,
   cloudSyncing,
   cloudSyncError = null,
+  realtimeStatus = 'idle',
   onForceSeedCloud,
   onPullFromCloud,
   onSelectKid,
@@ -1710,9 +1712,17 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
                   ? 'การซิงค์คลาวด์ขัดข้อง · แตะเพื่อตรวจสอบ'
                   : 'Cloud Sync Error · Tap to Retry'
                 : isMainCloudSyncActive
-                ? lang === 'th'
-                  ? 'ซิงค์เรียลไทม์เปิดอยู่ (ภายในองค์กร · PIN 4 หลัก)'
-                  : 'Supabase Realtime Active (Internal · 4-Digit PIN)'
+                ? realtimeStatus === 'subscribed'
+                  ? lang === 'th'
+                    ? 'ซิงค์เรียลไทม์เชื่อมต่อแล้ว (ภายในองค์กร · PIN 4 หลัก)'
+                    : 'Supabase Realtime Connected (4-Digit PIN)'
+                  : realtimeStatus === 'error'
+                  ? lang === 'th'
+                    ? 'เรียลไทม์ขาดการเชื่อมต่อ · แตะเพื่อลองใหม่'
+                    : 'Realtime Disconnected · Tap to Retry'
+                  : lang === 'th'
+                  ? 'กำลังเชื่อมต่อซิงค์เรียลไทม์...'
+                  : 'Connecting Realtime Sync...'
                 : appState.settings.useOwnStorageOnly
                 ? lang === 'th'
                   ? 'โหมดเก็บข้อมูลในเครื่องชั่วคราว'
@@ -1730,6 +1740,7 @@ export const MagicDoorView: React.FC<MagicDoorViewProps> = ({
             cloudUser={cloudUser}
             cloudSyncing={cloudSyncing}
             cloudSyncError={cloudSyncError}
+            realtimeStatus={realtimeStatus}
             state={appState}
             now={now}
             lang={lang}

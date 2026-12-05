@@ -52,6 +52,7 @@ import { KidAwayScheduleManager } from './KidAwayScheduleManager';
 import { KidBirthdayManagerCard } from './KidBirthdayManagerCard';
 import { LoginCommandsSettingsCard } from './LoginCommandsSettingsCard';
 import {
+  RealtimeSyncStatus,
   subscribeNanny2027Realtime,
   testSupabaseConnection,
 } from '../services/supabaseSync';
@@ -65,6 +66,7 @@ interface CreatorViewProps {
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
   cloudSyncError?: string | null;
+  realtimeStatus?: RealtimeSyncStatus;
   onForceSeedCloud: () => Promise<void>;
   onPullFromCloud?: () => Promise<void>;
   now: Date;
@@ -132,6 +134,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
   cloudUser,
   cloudSyncing,
   cloudSyncError = null,
+  realtimeStatus = 'idle',
   onForceSeedCloud,
   onPullFromCloud,
   now,
@@ -2762,9 +2765,9 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                         </span>
                         <span
                           className={`rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${
-                            !supabaseReady
+                            !supabaseReady || realtimeStatus === 'error'
                               ? 'border-[#EE9CAF] bg-[#FFE8ED] text-[#8B1D36]'
-                              : useOwnStorage
+                              : useOwnStorage || realtimeStatus !== 'subscribed'
                               ? 'border-[#E7CD66] bg-[#FFF8D6] text-[#6E5108]'
                               : 'border-[#8FD4C6] bg-[#E8FAF6] text-[#114A42]'
                           }`}
@@ -2777,9 +2780,17 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
                             ? lang === 'th'
                               ? '💾 ปิดซิงค์คลาวด์ชั่วคราว'
                               : 'Local Mode'
+                            : realtimeStatus === 'subscribed'
+                            ? lang === 'th'
+                              ? '🟢 ซิงค์เรียลไทม์เปิดอยู่ (PIN 4 หลัก)'
+                              : '🟢 Realtime Active (4-Digit PIN)'
+                            : realtimeStatus === 'error'
+                            ? lang === 'th'
+                              ? '⚠️ Realtime ขัดข้อง'
+                              : '⚠️ Realtime Error'
                             : lang === 'th'
-                            ? '🟢 ซิงค์เรียลไทม์เปิดอยู่ (PIN 4 หลัก)'
-                            : '🟢 Realtime Active (4-Digit PIN)'}
+                            ? '🟡 กำลังเชื่อมต่อ Realtime...'
+                            : '🟡 Connecting Realtime...'}
                         </span>
                       </div>
 
@@ -3240,6 +3251,7 @@ export const CreatorView: React.FC<CreatorViewProps> = ({
         cloudUser={cloudUser}
         cloudSyncing={cloudSyncing}
         cloudSyncError={cloudSyncError}
+        realtimeStatus={realtimeStatus}
         state={state}
         now={now}
         lang={lang}

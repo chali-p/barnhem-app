@@ -30,6 +30,7 @@ import {
 import { getDateKey } from '../utils/timeRules';
 import { BarnhemNanny2027View } from './BarnhemNanny2027View';
 import { CareCommunityPanel } from './CareCommunityPanel';
+import { RealtimeSyncStatus } from '../services/supabaseSync';
 import { PinPadModal } from './CenteredAlertModal';
 import { CloudSyncBanner } from './CloudSyncBanner';
 import { KidDutySchedulesPanel } from './KidDutySchedulesPanel';
@@ -38,7 +39,10 @@ interface ManagerViewProps {
   state: AppState;
   cloudUser: CloudUser | null;
   cloudSyncing: boolean;
+  cloudSyncError?: string | null;
+  realtimeStatus?: RealtimeSyncStatus;
   onForceSeedCloud: () => Promise<void>;
+  onPullFromCloud?: () => Promise<void>;
   members: Member[];
   sickReports: SickReport[];
   kitchenLogs: KitchenVerificationLog[];
@@ -100,7 +104,10 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
   state,
   cloudUser,
   cloudSyncing,
+  cloudSyncError = null,
+  realtimeStatus = 'idle',
   onForceSeedCloud,
+  onPullFromCloud,
   members,
   sickReports,
   kitchenLogs,
@@ -373,10 +380,13 @@ export const ManagerView: React.FC<ManagerViewProps> = ({
       <CloudSyncBanner
         cloudUser={cloudUser}
         cloudSyncing={cloudSyncing}
+        cloudSyncError={cloudSyncError}
+        realtimeStatus={realtimeStatus}
         state={state}
         now={now}
         lang={lang}
         onForceSeedCloud={onForceSeedCloud}
+        onPullFromCloud={onPullFromCloud}
         onShowAlert={onShowAlert}
       />
 

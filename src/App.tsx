@@ -28,6 +28,7 @@ import {
 } from './supabase';
 import {
   pullFoundationCloudOnce,
+  RealtimeSyncStatus,
   seedSupabaseIfEmpty,
   subscribeFoundationCloud,
   syncStateDiffToCloud,
@@ -173,6 +174,7 @@ export default function App() {
   const [alertPayload, setAlertPayload] = useState<ModalAlertPayload | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [realtimeStatus, setRealtimeStatus] = useState<RealtimeSyncStatus>('idle');
 
   const stateRef = useRef<AppState>(state);
   stateRef.current = state;
@@ -404,6 +406,12 @@ export default function App() {
         (err) => {
           const msg = err instanceof Error ? err.message : String(err);
           setCloudSyncError(msg);
+        },
+        (status) => {
+          setRealtimeStatus(status);
+          if (status === 'subscribed') {
+            setCloudSyncError(null);
+          }
         }
       );
     };
@@ -411,6 +419,7 @@ export default function App() {
     const startInternalRealtime = async () => {
       if (cancelled) return;
       setCloudSyncError(null);
+      setRealtimeStatus('connecting');
       hasMergedInitialCloudMembersRef.current = false;
       hasMergedInitialCloudRecordsRef.current = false;
       foundationSyncAuthorizedRef.current = false;
@@ -429,11 +438,13 @@ export default function App() {
         } catch (err) {
           console.error('Supabase internal realtime init error:', err);
           const msg = err instanceof Error ? err.message : String(err);
+          setRealtimeStatus('error');
           setCloudSyncError(msg);
         } finally {
           if (!cancelled) setCloudSyncing(false);
         }
       } else {
+        setRealtimeStatus('idle');
         setCloudSyncing(false);
       }
     };
@@ -2726,6 +2737,7 @@ export default function App() {
             cloudUser={null}
             cloudSyncing={cloudSyncing}
             cloudSyncError={cloudSyncError}
+            realtimeStatus={realtimeStatus}
             onForceSeedCloud={handleForceSeedCloud}
             onPullFromCloud={handlePullFromCloud}
             onSelectKid={(kidId) => {
@@ -2856,7 +2868,12 @@ export default function App() {
             state={state}
             cloudUser={null}
             cloudSyncing={cloudSyncing}
+            cloudSyncError={cloudSyncError}
+            realtimeStatus={realtimeStatus}
             onForceSeedCloud={handleForceSeedCloud}
+            onPullFromCloud={async () => {
+              await handlePullFromCloud();
+            }}
             members={state.members}
             sickReports={state.sickReports}
             snackBills={state.snackBills}
@@ -3001,7 +3018,12 @@ export default function App() {
             state={state}
             cloudUser={null}
             cloudSyncing={cloudSyncing}
+            cloudSyncError={cloudSyncError}
+            realtimeStatus={realtimeStatus}
             onForceSeedCloud={handleForceSeedCloud}
+            onPullFromCloud={async () => {
+              await handlePullFromCloud();
+            }}
             members={state.members}
             sickReports={state.sickReports}
             kitchenLogs={state.kitchenLogs}
@@ -3098,6 +3120,7 @@ export default function App() {
               cloudUser={null}
               cloudSyncing={cloudSyncing}
               cloudSyncError={cloudSyncError}
+              realtimeStatus={realtimeStatus}
               onForceSeedCloud={
                 creatorReadOnly
                   ? async () => {
